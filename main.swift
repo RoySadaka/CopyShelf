@@ -6,8 +6,17 @@ import os.log
 final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
     private let menu = NSMenu()
+    private var panel: ShelfPanel?
+    private var settingsWindow: NSWindow?
+    private var lastApp: NSRunningApplication?
+    private var recoverImages: Bool { UserDefaults.standard.bool(forKey: "recoverFinderImages") }
+    var paused: Bool { monitor.paused }
+    var finderConnected: Bool { finderCopy.isConnected }
     private let monitor: ClipboardMonitor
+    private let finderCopy = FinderImageCopy()
     private var timer: Timer?
+    private var permissionTimer: Timer?
+    var canPaste: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
     private var hotKeys: [EventHotKeyRef] = []
     private var eventHandler: EventHandlerRef?
     private var target: NSRunningApplication?
@@ -16,20 +25,34 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "Unknown"
 
     override init() {
+        UserDefaults.standard.register(defaults: ["showSources": true, "recoverFinderImages": true])
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let historyFile = folder.appendingPathComponent("CopyShelf/history.plist")
         monitor = ClipboardMonitor(pasteboard: .general, history: History(file: historyFile),
-                                   recoverImage: QuickLookImage.capture)
+                                   recoverImage: {
+            guard UserDefaults.standard.bool(forKey: "recoverFinderImages") else { return nil }
+            return try QuickLookImage.capture()
+        })
         super.init()
         monitor.onFolderAccessDenied = { [weak self] folder in self?.reportFolderAccess(folder) }
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
-        let icon = NSImage(systemSymbolName: "clipboard", accessibilityDescription: "CopyShelf")
+        finderCopy.onFolderAccessDenied = monitor.onFolderAccessDenied
+        monitor.source = {
+            guard UserDefaults.standard.bool(forKey: "showSources") else { return (nil, nil) }
+            let front = NSWorkspace.shared.frontmostApplication
+            return (front?.localizedName, front?.bundleIdentifier)
+        }
+        lastApp = NSWorkspace.shared.frontmostApplication
+        statusItem.autosaveName = "CopyShelf"
+        let icon = NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: "CopyShelf")
         icon?.isTemplate = true
         statusItem.button?.image = icon
         statusItem.button?.toolTip = "CopyShelf"
-        statusItem.menu = menu
+        statusItem.button?.target = self
+        statusItem.button?.action = #selector(statusClicked)
+        statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
         menu.delegate = self
 
         let poll = Timer(timeInterval: 0.25, repeats: true) { [weak self] _ in
@@ -38,6 +61,10 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(poll, forMode: .common)
         timer = poll
         installHotKeys()
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self, selector: #selector(foregroundChanged(_:)),
+            name: NSWorkspace.didActivateApplicationNotification, object: nil)
+        refreshPermissions()
         if CommandLine.arguments.contains("--register-at-login"), SMAppService.mainApp.status == .notRegistered {
             do {
                 try SMAppService.mainApp.register()
@@ -48,7 +75,10 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func applicationWillTerminate(_ notification: Notification) {
+        NSWorkspace.shared.notificationCenter.removeObserver(self)
+        finderCopy.stop()
         timer?.invalidate()
+        permissionTimer?.invalidate()
         for hotKey in hotKeys { UnregisterEventHotKey(hotKey) }
         if let eventHandler = eventHandler { RemoveEventHandler(eventHandler) }
         monitor.history.finishSaving()
@@ -60,10 +90,19 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
             eventKind: UInt32(kEventHotKeyPressed)
         )
         let context = Unmanaged.passUnretained(self).toOpaque()
-        let status = InstallEventHandler(GetApplicationEventTarget(), { _, _, context in
-            guard let context = context else { return OSStatus(eventNotHandledErr) }
+        let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, context in
+            guard let event, let context = context else { return OSStatus(eventNotHandledErr) }
             let app = Unmanaged<CopyShelf>.fromOpaque(context).takeUnretainedValue()
-            DispatchQueue.main.async { app.showHistoryAtPointer() }
+            var id = EventHotKeyID()
+            guard GetEventParameter(event, EventParamName(kEventParamDirectObject),
+                                    EventParamType(typeEventHotKeyID), nil,
+                                    MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else {
+                return OSStatus(eventNotHandledErr)
+            }
+            let grouped = id.id == 2
+            DispatchQueue.main.async {
+                if grouped { app.showHistoryAtPointer() } else { app.showShelf() }
+            }
             return noErr
         }, 1, &spec, context, &eventHandler)
         guard status == noErr else {
@@ -85,46 +124,125 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         os_log("CopyShelf registered %d clipboard shortcuts", hotKeys.count)
     }
 
+    @objc private func statusClicked() {
+        guard let button = statusItem.button, let window = button.window else { return }
+        if NSApp.currentEvent?.type == .rightMouseUp || NSEvent.modifierFlags.contains(.control) {
+            closeShelf()
+            menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.minY - 4), in: button)
+        } else {
+            showShelf(anchor: window.convertToScreen(button.convert(button.bounds, to: nil)))
+        }
+    }
+
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === self.menu else { return }
-        if let front = NSWorkspace.shared.frontmostApplication,
-           front.processIdentifier != NSRunningApplication.current.processIdentifier {
-            target = front
-        }
-        monitor.captureIfChanged()
         menu.removeAllItems()
+        let search = command("Clipboard History", #selector(openShelf))
+        search.keyEquivalent = "v"
+        search.keyEquivalentModifierMask = [.command, .shift]
+        let groups = command("History by Number", #selector(openGroups))
+        groups.keyEquivalent = "v"
+        groups.keyEquivalentModifierMask = [.command, .control]
+        menu.addItem(.separator())
+        command(monitor.paused ? "Resume History" : "Pause History", #selector(togglePause))
+        command("Settings…", #selector(showSettings)).keyEquivalent = ","
+        menu.addItem(.separator())
+        command("About CopyShelf", #selector(about))
+        command("Check for Updates…", #selector(checkForUpdates)).isEnabled = !checkingUpdate
+        command("Quit CopyShelf", #selector(quit)).keyEquivalent = "q"
+    }
 
+    func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+        if panel == nil { showShelf() }
+        return true
+    }
+
+    @objc private func showSettings() {
+        closeShelf()
+        NSApp.unhide(nil)
+        NSApp.activate(ignoringOtherApps: true)
+        if settingsWindow == nil { settingsWindow = makeSettingsWindow(for: self) }
+        settingsWindow?.makeKeyAndOrderFront(nil)
+    }
+
+    @objc private func openGroups() {
+        DispatchQueue.main.async { self.showHistoryAtPointer() }
+    }
+
+    @objc private func togglePause() {
+        monitor.paused.toggle()
+        refreshPermissions()
+        statusItem.button?.image = NSImage(systemSymbolName: monitor.paused ? "pause.circle" : "square.stack.3d.up.fill",
+                                           accessibilityDescription: "CopyShelf")
+        statusItem.button?.toolTip = monitor.paused ? "CopyShelf — History paused" : "CopyShelf"
+    }
+
+    @objc private func openShelf() {
+        DispatchQueue.main.async { self.showShelf() }
+    }
+
+    private func closeShelf() {
+        let previous = panel
+        panel = nil
+        previous?.orderOut(nil)
+        if previous != nil, NSApp.isActive { NSApp.hide(nil) }
+    }
+
+    private func pasteDestination() -> NSRunningApplication? {
+        let front = NSWorkspace.shared.frontmostApplication
+        if front?.processIdentifier != NSRunningApplication.current.processIdentifier { return front }
+        return lastApp?.isTerminated == false && settingsWindow?.isVisible != true ? lastApp : nil
+    }
+
+    private func showShelf(anchor: NSRect? = nil) {
+        if panel != nil { closeShelf(); return }
+        target = pasteDestination()
+        monitor.captureIfChanged()
+        let shelf = Shelf(history: monitor.history)
+        refreshPermissions()
+        let authorized = canPaste
+        shelf.needsAccess = !authorized
+        shelf.destination = target?.localizedName
+        shelf.destinationIcon = target?.icon
+        shelf.settings = { [weak self] in self?.showSettings() }
+        shelf.permissions = { [weak self] in
+            self?.closeShelf()
+            self?.enableAutomaticPaste()
+        }
+        shelf.dismiss = { [weak self] in self?.closeShelf() }
+        shelf.options = { [weak self] in
+            guard let self else { return }
+            self.closeShelf()
+            DispatchQueue.main.async { self.menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
+        }
+        shelf.commit = { [weak self] clip, copyOnly in
+            guard let self else { return }
+            self.closeShelf()
+            self.restore(clip, copyOnly: copyOnly || !authorized || self.target == nil)
+        }
+        let window = ShelfPanel(shelf: shelf, automatic: target != nil && authorized,
+                                paused: monitor.paused, anchor: anchor)
+        panel = window
+        window.present()
+    }
+
+    private func showHistoryAtPointer() {
+        closeShelf()
+        target = pasteDestination()
+        monitor.captureIfChanged()
         let clips = monitor.history.clips
+        let menu = NSMenu()
         if clips.isEmpty {
-            menu.addItem(withTitle: "Copy something to start", action: nil, keyEquivalent: "")
+            menu.addItem(withTitle: "No Clips", action: nil, keyEquivalent: "")
         }
         for start in stride(from: 0, to: clips.count, by: 10) {
-            let group = menu.addItem(withTitle: "\(start + 1)-\(start + 10)", action: nil, keyEquivalent: "")
+            let group = menu.addItem(withTitle: "\(start + 1)–\(start + 10)", action: nil, keyEquivalent: "")
             let submenu = NSMenu(title: group.title)
             for (offset, clip) in clips[start..<min(start + 10, clips.count)].enumerated() {
                 add(clip, to: submenu, key: String((offset + 1) % 10))
             }
             menu.setSubmenu(submenu, for: group)
         }
-
-        menu.addItem(.separator())
-        if !AXIsProcessTrusted() {
-            command("Enable Automatic Paste…", #selector(enableAutomaticPaste))
-        }
-        command("Open Folder Settings…", #selector(openFolderSettings))
-        if !clips.isEmpty {
-            command("Clear History…", #selector(clearHistory))
-        }
-        let login = command("Open at Login", #selector(toggleLogin))
-        login.state = SMAppService.mainApp.status == .enabled ? .on : .off
-        command("About CopyShelf…", #selector(about))
-        let update = command("Check for Updates…", #selector(checkForUpdates))
-        update.isEnabled = !checkingUpdate
-        command("Quit CopyShelf", #selector(quit))
-    }
-
-    private func showHistoryAtPointer() {
-        menuNeedsUpdate(menu)
         let pointer = NSEvent.mouseLocation
         // Native menu tracking handles arrows, Escape, and screen-edge placement.
         // Queue Right in the tracking run loop to expand the selected first group.
@@ -139,10 +257,10 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 NSApp.postEvent(event, atStart: true)
             }
         }
-        if !monitor.history.clips.isEmpty {
+        if !clips.isEmpty {
             RunLoop.main.add(expand, forMode: .eventTracking)
         }
-        menu.popUp(positioning: menu.items.first, at: pointer, in: nil)
+        menu.popUp(positioning: menu.items.first { $0.submenu != nil }, at: pointer, in: nil)
         expand.invalidate()
     }
 
@@ -151,6 +269,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         item.keyEquivalentModifierMask = []
         item.target = self
         item.representedObject = clip
+        if clip.pinned == true { item.image = NSImage(systemSymbolName: "pin.fill", accessibilityDescription: "Pinned") }
     }
 
     @discardableResult
@@ -161,12 +280,19 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func paste(_ sender: NSMenuItem) {
-        guard let clip = sender.representedObject as? Clip, monitor.restore(clip) else { return }
-        guard AXIsProcessTrusted() else {
+        guard let clip = sender.representedObject as? Clip else { return }
+        restore(clip, copyOnly: false)
+    }
+
+    private func restore(_ clip: Clip, copyOnly: Bool) {
+        guard monitor.restore(clip) else { NSSound.beep(); return }
+        guard !copyOnly else { return }
+        let expectedChange = NSPasteboard.general.changeCount
+        guard canPaste else {
             DispatchQueue.main.async {
                 let alert = NSAlert()
                 alert.messageText = "Allow CopyShelf to paste"
-                alert.informativeText = "The selected text is on your clipboard. macOS has not authorized this copy of the app. Remove CopyShelf from Accessibility, add it again from Applications, and enable it."
+                alert.informativeText = "The item is on your clipboard. Press ⌘V to paste it. macOS has not authorized this copy of the app. Remove CopyShelf from Accessibility, add it again from Applications, and enable it."
                 alert.addButton(withTitle: "Open Accessibility")
                 alert.addButton(withTitle: "Later")
                 NSApp.activate(ignoringOtherApps: true)
@@ -177,27 +303,62 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard let destination = target,
               destination.processIdentifier != NSRunningApplication.current.processIdentifier else { return }
 
-        DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) {
-            if NSWorkspace.shared.frontmostApplication?.processIdentifier == NSRunningApplication.current.processIdentifier {
-                destination.activate(options: .activateIgnoringOtherApps)
+        if NSApp.isActive { destination.activate(options: .activateIgnoringOtherApps) }
+        // Let the target regain focus and the shortcut modifiers come up. A newer
+        // copy or a different frontmost app cancels this paste.
+        let deadline = ProcessInfo.processInfo.systemUptime + 0.8
+        let check = Timer(fire: Date(timeIntervalSinceNow: 0.045), interval: 0.025, repeats: true) { [weak self] timer in
+            let front = NSWorkspace.shared.frontmostApplication?.processIdentifier
+            guard let self, self.panel == nil, !destination.isTerminated,
+                  NSPasteboard.general.changeCount == expectedChange,
+                  ProcessInfo.processInfo.systemUptime < deadline,
+                  front == nil || front == destination.processIdentifier ||
+                    front == NSRunningApplication.current.processIdentifier else {
+                timer.invalidate()
+                return
             }
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) {
-                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == destination.processIdentifier,
-                      let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
-                      let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
-                else { return }
-                down.flags = .maskCommand
-                up.flags = .maskCommand
-                down.post(tap: .cghidEventTap)
-                up.post(tap: .cghidEventTap)
+            guard front == destination.processIdentifier,
+                  NSEvent.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return }
+            timer.invalidate()
+            guard let down = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: true),
+                  let up = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(kVK_ANSI_V), keyDown: false)
+            else { return }
+            down.flags = .maskCommand
+            up.flags = .maskCommand
+            down.post(tap: .cghidEventTap)
+            up.post(tap: .cghidEventTap)
+        }
+        RunLoop.main.add(check, forMode: .common)
+    }
+
+    @objc private func foregroundChanged(_ notification: Notification) {
+        guard let front = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication,
+              front.processIdentifier != NSRunningApplication.current.processIdentifier else { return }
+        if front.activationPolicy == .regular { lastApp = front }
+        if front.bundleIdentifier == "com.apple.finder" && !finderCopy.isConnected { refreshPermissions() }
+    }
+
+    func refreshPermissions() {
+        if recoverImages && !monitor.paused && canPaste {
+            finderCopy.start()
+            if finderCopy.isConnected {
+                permissionTimer?.invalidate()
+                permissionTimer = nil
             }
+        } else {
+            finderCopy.stop()
         }
     }
 
-    @objc private func enableAutomaticPaste() {
-        if !AXIsProcessTrusted() {
-            let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
-            NSWorkspace.shared.open(settings)
+    func enableAutomaticPaste() {
+        let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+        NSWorkspace.shared.open(settings)
+        // Attach the Finder shortcut after approval without asking for another restart.
+        permissionTimer?.invalidate()
+        let deadline = Date().addingTimeInterval(180)
+        permissionTimer = Timer.scheduledTimer(withTimeInterval: 2, repeats: true) { [weak self] timer in
+            guard let self, Date() < deadline else { timer.invalidate(); return }
+            self.refreshPermissions()
         }
     }
 
@@ -214,24 +375,30 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    @objc private func openFolderSettings() {
+    @objc func openFolderSettings() {
         let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_FilesAndFolders")!
+        reportedFolders.removeAll()
         NSWorkspace.shared.open(settings)
     }
 
-    @objc private func clearHistory() {
+    @objc func clearHistory() {
         let alert = NSAlert()
         alert.messageText = "Clear clipboard history?"
-        alert.addButton(withTitle: "Clear History")
-        alert.addButton(withTitle: "Cancel")
+        let hasPins = monitor.history.clips.contains { $0.pinned == true }
+        alert.informativeText = "This deletes saved clips from this Mac."
+        alert.showsSuppressionButton = hasPins
+        alert.suppressionButton?.title = "Keep pinned clips"
+        alert.suppressionButton?.state = .on
+        alert.addButton(withTitle: "Clear History").hasDestructiveAction = true
+        alert.addButton(withTitle: "Cancel").keyEquivalent = "\r"
         NSApp.activate(ignoringOtherApps: true)
         if alert.runModal() == .alertFirstButtonReturn {
             monitor.captureIfChanged()
-            monitor.history.clear()
+            monitor.history.clear(keepingPins: hasPins && alert.suppressionButton?.state == .on)
         }
     }
 
-    @objc private func toggleLogin() {
+    @objc func toggleLogin() {
         let service = SMAppService.mainApp
         do {
             switch service.status {
@@ -306,6 +473,17 @@ if CommandLine.arguments.contains("--permission-status") {
 
 umask(0o077)
 let app = NSApplication.shared
+if let identifier = Bundle.main.bundleIdentifier,
+   NSRunningApplication.runningApplications(withBundleIdentifier: identifier).contains(where: {
+       $0.processIdentifier != NSRunningApplication.current.processIdentifier && !$0.isTerminated
+   }) {
+    let alert = NSAlert()
+    alert.messageText = "CopyShelf is already running"
+    alert.informativeText = "Quit the other copy from its menu bar icon before opening this version."
+    app.activate(ignoringOtherApps: true)
+    alert.runModal()
+    exit(0)
+}
 let delegate = CopyShelf()
 app.delegate = delegate
 app.setActivationPolicy(.accessory)

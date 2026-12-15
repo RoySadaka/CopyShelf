@@ -8,22 +8,28 @@ enum QuickLookImage {
         guard AXIsProcessTrusted(),
               let finder = NSWorkspace.shared.frontmostApplication,
               finder.bundleIdentifier == "com.apple.finder" else { return nil }
-        let application = AXUIElementCreateApplication(finder.processIdentifier)
-        AXUIElementSetMessagingTimeout(application, 0.2)
-        let windows = attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
-        guard let preview = windows.first(where: {
-            attribute($0, kAXSubroleAttribute) as? String == "Quick Look"
-                || attribute($0, kAXTitleAttribute) as? String == "Quick Look"
-        }), let name = previewFilename(preview, depth: 0) else { return nil }
+        return try capture(in: finder.processIdentifier)
+    }
 
+    static func capture(in pid: pid_t) throws -> Clip? {
+        let application = AXUIElementCreateApplication(pid)
+        AXUIElementSetMessagingTimeout(application, 0.2)
+        guard let focused = attribute(application, kAXFocusedWindowAttribute),
+              CFGetTypeID(focused) == AXUIElementGetTypeID() else { return nil }
+        let preview = focused as! AXUIElement
+        guard attribute(preview, kAXSubroleAttribute) as? String == "Quick Look" else { return nil }
+        let windows = attribute(application, kAXWindowsAttribute) as? [AXUIElement] ?? []
         guard let window = windows.first(where: {
             attribute($0, kAXMainAttribute) as? Bool == true
         }) else { return nil }
-        let candidates = selectedURLs(window, depth: 0).filter {
-            $0.lastPathComponent == name
-        }
-        let unique = Set(candidates)
-        guard unique.count == 1, let url = unique.first else { return nil }
+        let urls = Set(selectedURLs(window, depth: 0).filter {
+            UTType(filenameExtension: $0.pathExtension)?.conforms(to: .image) == true
+        })
+        guard urls.count == 1, let url = urls.first else { return nil }
+
+        var matches = false
+        guard permitsImageCopy(preview, name: url.lastPathComponent, depth: 0, matches: &matches),
+              matches else { return nil }
         return try readImage(at: url)
     }
 
@@ -69,16 +75,35 @@ enum QuickLookImage {
         return value
     }
 
-    private static func previewFilename(_ element: AXUIElement, depth: Int) -> String? {
-        guard depth < 8 else { return nil }
-        if let identifier = attribute(element, kAXIdentifierAttribute) as? String,
-           identifier.hasPrefix("Image Preview: ") {
-            return String(identifier.dropFirst("Image Preview: ".count))
+    // An image preview can contain selectable Live Text. Leave those selections,
+    // edit fields and sheets to Finder. Unknown/deep layouts use the native path.
+    private static func permitsImageCopy(_ element: AXUIElement, name: String,
+                                         depth: Int, matches: inout Bool) -> Bool {
+        guard depth < 9, let role = attribute(element, kAXRoleAttribute) as? String else { return false }
+        if role == kAXSheetRole || role == kAXTextFieldRole { return false }
+        if role == kAXTextAreaRole {
+            guard let text = attribute(element, kAXSelectedTextAttribute) as? String, text.isEmpty
+            else { return false }
+        }
+        let identifier = attribute(element, kAXIdentifierAttribute) as? String
+        if identifier == "Image Preview: " + name { matches = true }
+        if identifier == "QLAXImageAndText_Text",
+           let label = attribute(element, kAXValueAttribute) as? String {
+            // The thumbnail/error panel starts with the displayed file's name.
+            matches = matches || summary(label, namesFile: name)
         }
         for child in attribute(element, kAXChildrenAttribute) as? [AXUIElement] ?? [] {
-            if let name = previewFilename(child, depth: depth + 1) { return name }
+            if !permitsImageCopy(child, name: name, depth: depth + 1, matches: &matches) { return false }
         }
-        return nil
+        return true
+    }
+
+    static func summary(_ label: String, namesFile name: String) -> Bool {
+        if label.components(separatedBy: .newlines).first == name { return true }
+        guard label.hasPrefix(name) else { return false }
+        let details = label.dropFirst(name.count)
+        return details.range(of: #"^\s+\d[\d.,\s]*\s+(?:bytes|[KMGT]B)\b"#,
+                             options: [.regularExpression, .caseInsensitive]) != nil
     }
 
     private static func selectedURLs(_ element: AXUIElement, depth: Int) -> [URL] {

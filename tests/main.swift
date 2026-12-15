@@ -163,3 +163,119 @@ try png.write(to: fixture)
 let fileImage = try QuickLookImage.readImage(at: fixture)
 precondition(fileImage == expectedImage)
 print("Passed folder denial reporting, unaffected clipboard and history, and normal image reads.")
+
+precondition(QuickLookImage.summary("sample.png\n1.9 MB\nLast modified today", namesFile: "sample.png"))
+precondition(QuickLookImage.summary("sample.png 1.9 MB Last modified today", namesFile: "sample.png"))
+precondition(!QuickLookImage.summary("sample.png backup.png 1.9 MB", namesFile: "sample.png"))
+precondition(!QuickLookImage.summary("sample.png 1.9 MB", namesFile: "other.png"))
+
+let copyKey = CGEvent(keyboardEventSource: nil, virtualKey: 8, keyDown: true)!
+var letter: UniChar = 99
+copyKey.keyboardSetUnicodeString(stringLength: 1, unicodeString: &letter)
+copyKey.flags = .maskCommand
+precondition(FinderImageCopy.isCopy(copyKey))
+for modifier in [CGEventFlags.maskAlternate, .maskControl, .maskShift] {
+    copyKey.flags = [.maskCommand, modifier]
+    precondition(!FinderImageCopy.isCopy(copyKey))
+}
+copyKey.flags = []
+precondition(!FinderImageCopy.isCopy(copyKey))
+print("Passed Finder copy shortcut filtering and Quick Look thumbnail filename checks.")
+
+// Exercise upgrade from a clip without source, date or pin metadata.
+let shelfFile = directory.appendingPathComponent("shelf.plist")
+try PropertyListEncoder().encode([older]).write(to: shelfFile)
+let storage = History(file: shelfFile)
+let capture = ClipboardMonitor(pasteboard: board, history: storage)
+capture.source = { ("Notes", "com.apple.Notes") }
+func copySample(_ text: String) {
+    board.clearContents()
+    precondition(board.setString(text, forType: .string))
+    capture.captureIfChanged()
+}
+copySample("First line\nCafé in Lisbon")
+copySample("https://example.com/page")
+let shelf = Shelf(history: storage)
+precondition(shelf.results.count == 3)
+shelf.filter = .link
+precondition(shelf.results.count == 1 && shelf.selected?.heading == "example.com")
+shelf.toggleJoin()
+shelf.filter = .all
+shelf.query = "notes cafe"
+precondition(shelf.results.count == 1 && shelf.selected?.clip.capturedAt != nil)
+shelf.pin()
+shelf.toggleJoin()
+var submitted: Clip?
+shelf.commit = { clip, copyOnly in
+    precondition(copyOnly)
+    submitted = clip
+}
+shelf.submit(copyOnly: true)
+precondition(submitted?.items.first?.plainText == "https://example.com/page\nFirst line\nCafé in Lisbon")
+shelf.query = ""
+shelf.filter = .pinned
+precondition(shelf.results.count == 1)
+let favorite = shelf.results[0].clip
+precondition(capture.restore(favorite))
+precondition(storage.clips.first?.pinned == true)
+capture.paused = true
+copySample("Private")
+capture.paused = false
+capture.captureIfChanged()
+precondition(storage.clips.first == favorite)
+for index in 1...101 { copySample("Recent \(index)") }
+storage.finishSaving()
+let reloaded = History(file: shelfFile)
+precondition(reloaded.clips.count == 100 && reloaded.clips.last == favorite)
+let after = Shelf(history: reloaded)
+after.filter = .pinned
+after.delete()
+precondition(after.results.isEmpty && reloaded.clips.count == 99)
+reloaded.finishSaving()
+print("Passed search, source metadata, joining, pins, eviction, pause, deletion and upgrade.")
+
+let edited = Shelf(history: reloaded)
+let original = edited.selected!.clip
+edited.togglePreview()
+edited.edit()
+precondition(edited.draft == original.items.first?.plainText)
+edited.draft = "Edited before pasting\nשלום"
+var delivered: Clip?
+edited.commit = { clip, _ in delivered = clip }
+edited.submit()
+precondition(delivered?.items.first?.plainText == edited.draft)
+precondition(delivered!.items[0].representations.keys.count == 1)
+precondition(reloaded.clips.first == original)
+edited.back()
+precondition(edited.draft == nil && edited.previewing)
+edited.back()
+precondition(!edited.previewing)
+edited.toggleJoin()
+edited.move(1)
+edited.toggleJoin()
+edited.edit()
+precondition(edited.draft == edited.combined)
+edited.back()
+edited.pin()
+reloaded.clear(keepingPins: true)
+precondition(reloaded.clips.count == 1 && reloaded.clips[0].pinned == true)
+reloaded.finishSaving()
+precondition(History(file: shelfFile).clips.count == 1)
+print("Passed edit, cancellation, combined preview and keeping pins on clear.")
+
+let largeFile = directory.appendingPathComponent("large.plist")
+let longText = String(repeating: "plain text ", count: 200_000)
+try PropertyListEncoder().encode([Clip(text: longText + "needle")!, original]).write(to: largeFile)
+let largeShelf = Shelf(history: History(file: largeFile))
+largeShelf.query = "absent"
+largeShelf.query = "needle"
+let deadline = Date().addingTimeInterval(3)
+while largeShelf.searching && Date() < deadline {
+    RunLoop.current.run(until: Date().addingTimeInterval(0.01))
+}
+precondition(largeShelf.results.count == 1 && largeShelf.selected!.text.hasSuffix("needle"))
+largeShelf.query = "needle"
+largeShelf.query = ""
+RunLoop.current.run(until: Date().addingTimeInterval(0.08))
+precondition(largeShelf.results.count == 2 && !largeShelf.searching)
+print("Passed large text search and cancellation of obsolete results.")

@@ -14,23 +14,57 @@ for size in [16, 32, 128, 256, 512] {
         let transform = NSAffineTransform()
         transform.scale(by: CGFloat(pixels) / 1024)
         transform.concat()
-        NSColor(calibratedRed: 0.14, green: 0.28, blue: 0.64, alpha: 1).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 64, y: 64, width: 896, height: 896),
-                     xRadius: 200, yRadius: 200).fill()
-        NSColor(calibratedRed: 0.45, green: 0.72, blue: 0.94, alpha: 1).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 232, y: 310, width: 480, height: 490),
-                     xRadius: 58, yRadius: 58).fill()
-        NSColor.white.setFill()
-        NSBezierPath(roundedRect: NSRect(x: 312, y: 240, width: 480, height: 490),
-                     xRadius: 58, yRadius: 58).fill()
-        NSColor(calibratedRed: 0.14, green: 0.28, blue: 0.64, alpha: 1).setFill()
-        for y in [410, 520, 630] {
-            NSBezierPath(roundedRect: NSRect(x: 390, y: y, width: 270, height: 32),
-                         xRadius: 16, yRadius: 16).fill()
+        func rgb(_ hex: Int, _ opacity: CGFloat = 1) -> NSColor {
+            NSColor(srgbRed: CGFloat(hex >> 16) / 255, green: CGFloat((hex >> 8) & 255) / 255,
+                    blue: CGFloat(hex & 255) / 255, alpha: opacity)
         }
-        NSColor(calibratedRed: 0.45, green: 0.72, blue: 0.94, alpha: 1).setFill()
-        NSBezierPath(roundedRect: NSRect(x: 220, y: 164, width: 584, height: 40),
-                     xRadius: 20, yRadius: 20).fill()
+        func gradient(_ path: NSBezierPath, _ colors: [NSColor], _ angle: CGFloat = -90) {
+            NSGradient(colors: colors)?.draw(in: path, angle: angle)
+        }
+        func edge(_ path: NSBezierPath, _ width: CGFloat, _ color: NSColor) {
+            path.lineWidth = width
+            color.setStroke()
+            path.stroke()
+        }
+        func shadow(_ path: NSBezierPath, blur: CGFloat, drop: CGFloat) {
+            NSGraphicsContext.saveGraphicsState()
+            let shadow = NSShadow()
+            shadow.shadowColor = rgb(0x001449, 0.32)
+            shadow.shadowBlurRadius = blur * CGFloat(pixels) / 1024
+            shadow.shadowOffset = NSSize(width: 0, height: -drop * CGFloat(pixels) / 1024)
+            shadow.set()
+            rgb(0x1246b5).setFill()
+            path.fill()
+            NSGraphicsContext.restoreGraphicsState()
+        }
+        let base = NSBezierPath(roundedRect: NSRect(x: 92, y: 92, width: 840, height: 840),
+                                xRadius: 194, yRadius: 194)
+        shadow(base, blur: 24, drop: 14)
+        gradient(base, [rgb(0x86e5ff), rgb(0x238dff), rgb(0x224fe9), rgb(0x3925be)], -65)
+        edge(base, 6, rgb(0xffffff, 0.33))
+        // Three individually lit glass sheets, drawn back to front.
+        for layer in 0...2 {
+            let y = CGFloat(368 + layer * 143)
+            let sheet = NSBezierPath()
+            sheet.move(to: NSPoint(x: 471, y: y + 153))
+            sheet.curve(to: NSPoint(x: 553, y: y + 153),
+                        controlPoint1: NSPoint(x: 498, y: y + 167), controlPoint2: NSPoint(x: 526, y: y + 167))
+            sheet.line(to: NSPoint(x: 781, y: y + 34))
+            sheet.curve(to: NSPoint(x: 781, y: y - 34),
+                        controlPoint1: NSPoint(x: 826, y: y + 11), controlPoint2: NSPoint(x: 826, y: y - 11))
+            sheet.line(to: NSPoint(x: 553, y: y - 153))
+            sheet.curve(to: NSPoint(x: 471, y: y - 153),
+                        controlPoint1: NSPoint(x: 526, y: y - 167), controlPoint2: NSPoint(x: 498, y: y - 167))
+            sheet.line(to: NSPoint(x: 243, y: y - 34))
+            sheet.curve(to: NSPoint(x: 243, y: y + 34),
+                        controlPoint1: NSPoint(x: 198, y: y - 11), controlPoint2: NSPoint(x: 198, y: y + 11))
+            sheet.close()
+            shadow(sheet, blur: 30, drop: 21)
+            let colors = [[0x1784f4, 0x5395ff, 0xb9ccff], [0x279ffa, 0x62ddff, 0xd6faff],
+                          [0xffffff, 0xf3fbff, 0xbde5ff]][layer]
+            gradient(sheet, colors.map { rgb($0) }, layer == 2 ? -63 : -98)
+            edge(sheet, 9, rgb(0xffffff, 0.74))
+        }
         NSGraphicsContext.restoreGraphicsState()
         let suffix = scale == 2 ? "@2x" : ""
         let data = bitmap.representation(using: .png, properties: [:])!

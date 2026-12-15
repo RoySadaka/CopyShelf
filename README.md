@@ -1,83 +1,138 @@
-<p align="center"><img src="assets/icon.png" width="112" alt="CopyShelf icon"></p>
+<p align="center">
+  <img src="assets/icon.png" width="96" alt="">
+</p>
 
-# CopyShelf
+<h1 align="center">CopyShelf</h1>
 
-**Your last 100 copies, a shortcut away.**
+<p align="center">
+  A native clipboard history for macOS.<br>
+  Press <kbd>⇧</kbd> <kbd>⌘</kbd> <kbd>V</kbd> to search your last 100 clips, edit one, or paste several together.
+</p>
 
-![macOS 13+](https://img.shields.io/badge/macOS-13%2B-315EB8) ![Swift](https://img.shields.io/badge/Swift-native-F05138) ![License MIT](https://img.shields.io/badge/license-MIT-315EB8)
+<p align="center">
+  <a href="https://github.com/RoySadaka/CopyShelf/releases/latest"><strong>Download for Mac ↓</strong></a>
+  &nbsp; · &nbsp; <a href="#install">Install</a>
+  &nbsp; · &nbsp; <a href="#shortcuts">Shortcuts</a>
+  &nbsp; · &nbsp; <a href="#privacy">Privacy</a>
+  &nbsp; · &nbsp; <a href="#build-from-source">Build from source</a>
+</p>
 
-A small native macOS clipboard manager. Copy several things, open your history beside the mouse pointer, and paste the one you need.
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="assets/shelf-dark.png">
+  <img alt="CopyShelf showing a place from Maps, a message, a photo, a pinned note and a Safari link over San Francisco Bay at sunset." src="assets/shelf.png" width="100%">
+</picture>
 
-- Up to 100 distinct recent copies, grouped by tens.
-- Selecting a copy moves it to the top.
-- Text pastes as plain text, with rich-text and HTML formatting removed.
-- Text, rich text, links, images, PDFs, and file references.
-- Local history survives restarts.
-- Menu bar app with optional launch at login.
-
-## A familiar workflow
-
-Copy a link, a paragraph, and an image. Press **⌘⇧V**, choose what you need, and press **Return**. That copy moves to the front of your history, ready to use again.
-
-New copies push older ones down through groups **1–10**, **11–20**, all the way to **91–100**. Once the history is full, the oldest copy makes room for the next.
+<p align="center">
+  <a href="https://github.com/RoySadaka/CopyShelf/actions/workflows/check.yml"><img alt="Build and test" src="https://github.com/RoySadaka/CopyShelf/actions/workflows/check.yml/badge.svg?branch=main"></a>
+  &nbsp; <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-3066d6?logo=apple&amp;logoColor=white">
+  &nbsp; <img alt="Apple silicon and Intel" src="https://img.shields.io/badge/Apple_silicon_%2B_Intel-Universal-394151">
+  &nbsp; <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-32796b"></a>
+</p>
 
 ## Install
 
-Download the latest **CopyShelf DMG** from [Releases](https://github.com/RoySadaka/CopyShelf/releases/latest), open it, and drag CopyShelf into **Applications**. The app supports Intel and Apple silicon Macs running macOS 13 or later.
+1. Download the **.dmg** from the [latest release](https://github.com/RoySadaka/CopyShelf/releases/latest). Open it and drag **CopyShelf** into **Applications**.
+2. Open CopyShelf. Look for the stack icon in the menu bar. Copy something with **⌘C**, then press **⇧⌘V**.
+3. Choose a clip and press **Return**. With automatic paste enabled, it goes straight into the active app. Otherwise, press **⌘V** to finish.
 
-This community build is locally signed and **not notarized by Apple**. macOS may block the first launch. If you trust this release, use **System Settings → Privacy & Security → Open Anyway**.
+The download is locally signed and lacks Apple notarization. If macOS blocks the first launch, review the source or build it yourself. If you trust the download, use **System Settings → Privacy & Security → Open Anyway**.
 
-## Versions and updates
+<details>
+<summary><strong>Set up automatic paste and Finder image copying</strong></summary>
 
-Choose **About CopyShelf** in the menu to see your version. **Check for Updates…** checks the latest public GitHub release and offers its download page when a newer version exists. Quit CopyShelf before replacing it in Applications, then reopen it. Your history stays in Application Support.
+Choose **Enable Paste** in the panel. You can check both features under **CopyShelf Settings → General → Access**.
 
-## Build from source
+- **macOS 27.3 and later** uses **System Settings → Privacy & Security → System & App Protection Override**. CopyShelf checks for system-wide access. This permission gives the app broad control over your Mac, including access to sensitive data. Review the macOS warnings before you decide.
+- **Earlier macOS versions** use **Privacy & Security → Accessibility**. Turn on CopyShelf there.
+- **After an update**, macOS can keep the approval for an older build. If the switch is on but CopyShelf shows **Enable Paste**, remove the old entry with **−**. Use **+** to add CopyShelf from Applications again.
 
-Requires macOS 13 or later and Apple's Command Line Tools. Install the tools with `xcode-select --install`, then run from this repository:
+You can search, preview, edit, and copy clips manually without granting system-wide control.
 
-```sh
-./test.sh
-./build.sh
-cp -R build/CopyShelf.app /Applications/
-open /Applications/CopyShelf.app
-```
+</details>
 
-Quit an existing CopyShelf instance before replacing it. Builds include Intel and Apple silicon binaries and are signed locally. Developer ID signing and notarization are outside the current build script.
+## Three clips, one message
 
-Enable CopyShelf in **System Settings → Privacy & Security → Accessibility** for automatic paste. Restart CopyShelf after changing permission. Rebuilding may require removing and adding the app again in Accessibility.
+You copied a meeting spot from Maps, a time from Messages, and a reminder from Notes. Bring them together without switching apps again.
 
-## Use
+| Choose the order | Make the final edit |
+| :--- | :--- |
+| ![Numbered clips in CopyShelf showing the order in which three items will paste.](assets/join.png) | ![The three clips edited into a message about meeting at Battery Spencer.](assets/edit.png) |
+| Press **⌘J** on each clip or **⌘-click** it. The numbers show the paste order. | Press **⌘E** to change the wording, then **⌘Return** to paste. The originals stay in history. |
 
-Copy normally with **⌘C**. Open history with **⌘⇧V** or **⌃⌘V**. The menu appears at the mouse pointer with the first group expanded.
+For a simple list, skip the edit. Press **Return** to paste the selected text and links with a newline between them.
+
+## Find the right clip
+
+- **Search by app and content.** Type `maps battery` to find “Battery Spencer” from Maps. Each word can match a different field. Use **Tab** to cycle through pinned clips, text, links, images, and files.
+- **Preview with Space.** Browse with the arrow keys. For a screenshot, press **⌘T** to read its text with Apple Vision on your Mac. Check the result before pasting.
+- **Paste as plain text.** CopyShelf strips rich text and HTML formatting when you paste text from history. Images and file references keep their formats. Drag a single clip directly into another app.
+- **Keep favorites close.** Press **⌘P** to pin a clip. Reusing a clip moves it to the top. New copies push the oldest unpinned clips out first.
+
+<details>
+<summary><strong>Copy an image from Finder’s Quick Look</strong></summary>
+
+Select an image in Finder, press **Space**, then press **⌘C**. Use **⌘V** in the destination. If you select text in the image, Finder handles that text selection.
+
+With **Copy images from Finder previews** enabled, CopyShelf checks the preview against the selected file before reading the original image. If the file is slow to open or the preview cannot be identified, Finder handles the copy. CopyShelf also checks for Quick Look’s empty rich-text result.
+
+For a blocked file in Downloads, Desktop, or Documents, open **Settings → General → Files & Folders**. Allow the relevant folder and try again. File access is separate from automatic paste permission.
+
+</details>
+
+## Shortcuts
 
 | Key | Action |
 | --- | --- |
-| ↑ / ↓ | Move through items |
-| → / ← | Enter or leave a group |
-| Return | Select and paste |
-| 1–9, 0 | Select an item in the current group |
-| Escape | Close the menu |
+| <kbd>⇧⌘V</kbd> | Open history beside the pointer |
+| <kbd>⌃⌘V</kbd> | Open the classic menu in groups of ten, from 1–10 to 91–100 |
+| <kbd>↑</kbd> <kbd>↓</kbd> | Move through clips |
+| <kbd>←</kbd> <kbd>→</kbd> | Jump ten clips with an empty search, or browse one at a time in preview |
+| <kbd>Tab</kbd> / <kbd>⇧Tab</kbd> | Cycle through filters |
+| <kbd>Space</kbd> / <kbd>⌘Y</kbd> | Toggle preview. Use ⌘Y while typing a search |
+| <kbd>⌘1</kbd>–<kbd>⌘9</kbd> | Choose a result directly. Hold ⌘ to see the numbers |
+| <kbd>Return</kbd> / double-click | Use the selection |
+| <kbd>⌘C</kbd> | Copy the selection to the clipboard |
+| <kbd>⌘P</kbd> | Pin or unpin |
+| <kbd>⌘J</kbd> | Add or remove a text clip in a combined paste |
+| <kbd>⌘E</kbd> → <kbd>⌘Return</kbd> | Edit a copy, then use the edited text |
+| <kbd>⌘T</kbd> | Switch between an image and recognized text |
+| <kbd>⌘⌫</kbd> | Delete a clip |
+| <kbd>⌘,</kbd> | Open Settings |
+| <kbd>Esc</kbd> | Step back from editing, preview, search, or filters, then close |
 
-The menu bar icon also opens history and offers **Clear History**, **Open at Login**, and **Quit**. Without Accessibility permission, selection restores the clipboard and you can paste using **⌘V**.
+Click the menu bar icon to open history. Right-click it to pause recording, open Settings, check for updates, or quit. If the icon is hidden, open the running app again from Applications.
 
-If Finder Quick Look copies empty text while previewing an image, CopyShelf uses Accessibility to match the preview to the selected file. It puts the recovered image on the system clipboard so you can paste it with **⌘V** or choose it later from history.
+## Privacy
 
-If macOS blocks access to an image in Downloads, Desktop, or Documents, choose **Open Folder Settings** in the alert or the CopyShelf menu. Enable the folder under **CopyShelf**, then copy the image again.
+CopyShelf stores history locally in `~/Library/Application Support/CopyShelf/history.plist`. The file is **unencrypted**. CopyShelf skips items marked concealed, transient, or autogenerated by the source app. Other sensitive text can enter history.
 
-## Storage and limits
+- Use **Pause History** before copying sensitive information. You can disable source app recording and Quick Look image copying in Settings.
+- History holds up to **100 clips** within **64 MiB**. A single copy can use up to **20 MiB**. Pins share the budget, with a limit of 99 pins and 44 MiB. **Clear History** keeps pins by default.
+- File clips reference the original files. Moving or deleting a file can break its reference. CopyShelf checks for changes every 250 ms, so rapid successive copies can be missed.
+- **Check for Updates** requests the latest release from GitHub. That request includes the app version and excludes clipboard contents.
 
-History is stored in `~/Library/Application Support/CopyShelf/history.plist`. Clipboard contents stay on your Mac. The app contacts GitHub only when you choose Check for Updates. Clipboard contents are never included in that request. There are no third-party dependencies.
+## Build from source
 
-History is unencrypted and may contain sensitive copied text. Items marked concealed, transient, or autogenerated by their source app are skipped. Other copied secrets can enter history.
+CopyShelf uses Swift, AppKit, SwiftUI, and Apple Vision. It has no third-party dependencies. Install Apple's Command Line Tools with `xcode-select --install` if needed.
 
-The app keeps at most 100 items within a 64 MiB history budget and skips individual copies over 20 MiB. File copies store references to the original files. Clipboard changes are checked every 250 ms, so very rapid successive copies can be missed.
+```sh
+git clone https://github.com/RoySadaka/CopyShelf.git
+cd CopyShelf
+./test.sh
+./build.sh
+```
 
-## Contributing
+Quit any running copy before opening `build/CopyShelf.app`. To update your installed copy, quit CopyShelf, replace it in Applications, then reopen it. Your history stays in Application Support.
 
-Small fixes and focused improvements are welcome. Describe reproduction steps for bugs and explain behavior changes in pull requests. Run `./test.sh` and `./build.sh`, then check the menu and pasting in a native text editor. Use sample clipboard contents for screenshots and bug reports.
+<details>
+<summary><strong>Contribute or package a release</strong></summary>
 
-The implementation uses Swift and AppKit. `scripts/icon.swift` regenerates the original icon with `swift scripts/icon.swift`. Source code and icon assets are covered by the [MIT license](LICENSE).
+Include the macOS version, source app, destination app, and steps to reproduce a bug. Use sample clipboard contents in screenshots. Run `./test.sh` and `./build.sh`, then check the affected workflow in a native Mac app.
 
-## Create a release
+To regenerate the icon, run `swift scripts/icon.swift`. To package a release, update both version fields in `Info.plist` and run `./release.sh`. Publish the resulting universal DMG and SHA-256 checksum under the matching `vX.Y.Z` tag.
 
-Run `./release.sh` to test, build a universal app, and produce a DMG plus SHA-256 checksum in `build/`. Set the version and build number in `Info.plist` before a release. Publish a matching `vX.Y.Z` GitHub release with these files so the update check can find it.
+</details>
+
+---
+
+Built by [Roy Sadaka](https://github.com/RoySadaka) · [MIT license](LICENSE) · [Report an issue](https://github.com/RoySadaka/CopyShelf/issues)
