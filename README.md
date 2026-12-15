@@ -64,7 +64,7 @@ For a simple list, skip the edit. Press **Return** to paste the selected text an
 ## Find the right clip
 
 - **Search by app and content.** Type `maps battery` to find “Battery Spencer” from Maps. Each word can match a different field. Use **Tab** to cycle through pinned clips, text, links, images, and files.
-- **Preview with Space.** Browse with the arrow keys. For a screenshot, press **⌘T** to read its text with Apple Vision on your Mac. Check the result before pasting.
+- **Preview with Space.** Press Space again to return to the same spot in history. Use the arrow keys to browse clips while the preview is open. For a screenshot, press **⌘T** to read its text with Apple Vision on your Mac.
 - **Paste as plain text.** CopyShelf strips rich text and HTML formatting when you paste text from history. Images and file references keep their formats. Drag a single clip directly into another app.
 - **Keep favorites close.** Press **⌘P** to pin a clip. Reusing a clip moves it to the top. New copies push the oldest unpinned clips out first.
 
@@ -127,7 +127,7 @@ Quit any running copy before opening `build/CopyShelf.app`. To update your insta
 <details>
 <summary><strong>Contribute or package a release</strong></summary>
 
-Include the macOS version, source app, destination app, and steps to reproduce a bug. Use sample clipboard contents in screenshots. Run `./test.sh` and `./build.sh`, then check the affected workflow in a native Mac app.
+Include the macOS version, source app, destination app, and steps to reproduce a bug. Use sample clipboard contents in screenshots. Run `./test.sh` and `./build.sh`, then check the affected workflow in a native Mac app. Run `./test.sh --ui` on a Mac desktop to also check preview and scroll behavior with sample clips.
 
 To regenerate the icon, run `swift scripts/icon.swift`. To package a release, update both version fields in `Info.plist` and run `./release.sh`. Publish the resulting universal DMG and SHA-256 checksum under the matching `vX.Y.Z` tag.
 

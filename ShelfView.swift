@@ -219,12 +219,18 @@ struct ShelfView: View {
         VStack(spacing: 0) {
             header.frame(height: 60).padding(.horizontal, 19)
             Divider().padding(.horizontal, 14)
-            Group {
+            ZStack {
+                // Keep the same scroll view while previewing or editing a clip.
+                if !shelf.results.isEmpty {
+                    results
+                        .opacity(inDetail ? 0 : 1)
+                        .allowsHitTesting(!inDetail)
+                        .accessibilityHidden(inDetail)
+                }
                 if shelf.draft != nil { editor }
                 else if shelf.previewing { preview }
                 else if shelf.searching { ProgressView().controlSize(.small) }
                 else if shelf.results.isEmpty { empty }
-                else { results }
             }
             .frame(maxWidth: .infinity, maxHeight: .infinity)
             .animation(reduceMotion ? nil : .easeOut(duration: 0.13), value: inDetail)
