@@ -23,8 +23,7 @@
 </picture>
 
 <p align="center">
-  <a href="https://github.com/RoySadaka/CopyShelf/actions/workflows/check.yml"><img alt="Build and test" src="https://github.com/RoySadaka/CopyShelf/actions/workflows/check.yml/badge.svg?branch=main"></a>
-  &nbsp; <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-3066d6?logo=apple&amp;logoColor=white">
+  <img alt="macOS 13 or later" src="https://img.shields.io/badge/macOS-13%2B-3066d6?logo=apple&amp;logoColor=white">
   &nbsp; <img alt="Apple silicon and Intel" src="https://img.shields.io/badge/Apple_silicon_%2B_Intel-Universal-394151">
   &nbsp; <a href="LICENSE"><img alt="MIT license" src="https://img.shields.io/badge/License-MIT-32796b"></a>
 </p>
