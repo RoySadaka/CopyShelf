@@ -163,15 +163,23 @@ final class History {
 
     private static let budget = 64 * 1024 * 1024
 
-    func record(_ clip: Clip) {
+    func record(_ clip: Clip, promoting originalIDs: [UUID] = []) {
         if let index = entries.firstIndex(where: { $0.clip.items == clip.items }) {
             var existing = entries.remove(at: index)
-            existing.clip.capturedAt = clip.capturedAt
-            existing.clip.source = clip.source
-            existing.clip.sourceBundleID = clip.sourceBundleID
+            if !originalIDs.contains(existing.id) {
+                existing.clip.capturedAt = clip.capturedAt
+                existing.clip.source = clip.source
+                existing.clip.sourceBundleID = clip.sourceBundleID
+            }
             entries.insert(existing, at: 0)
         } else {
             entries.insert(ShelfEntry(clip), at: 0)
+        }
+        // Move the originals ahead of the joined text before trimming a full history.
+        for id in originalIDs.reversed() {
+            guard let index = entries.firstIndex(where: { $0.id == id }) else { continue }
+            let original = entries.remove(at: index)
+            entries.insert(original, at: 0)
         }
         var size = entries.reduce(0) { $0 + $1.clip.byteCount }
         while entries.count > 100 || size > Self.budget {
@@ -233,16 +241,24 @@ final class History {
 
 final class ClipboardMonitor {
     private let pasteboard: NSPasteboard
+    private let defaults: UserDefaults
     private var changeCount: Int
     let history: History
     var source: (() -> (name: String?, bundleID: String?))?
-    var paused = false {
-        didSet { changeCount = pasteboard.changeCount }
+    var paused: Bool {
+        didSet {
+            // Skip anything copied during the pause, including the last item.
+            changeCount = pasteboard.changeCount
+            defaults.set(paused, forKey: "historyPaused")
+        }
     }
     var onFolderAccessDenied: ((String) -> Void)?
     private let recoverImage: () throws -> Clip?
 
-    init(pasteboard: NSPasteboard, history: History, recoverImage: @escaping () throws -> Clip? = { nil }) {
+    init(pasteboard: NSPasteboard, history: History, defaults: UserDefaults,
+         recoverImage: @escaping () throws -> Clip? = { nil }) {
+        self.defaults = defaults
+        paused = defaults.bool(forKey: "historyPaused")
         self.recoverImage = recoverImage
         self.pasteboard = pasteboard
         self.history = history
@@ -250,8 +266,9 @@ final class ClipboardMonitor {
     }
 
     func captureIfChanged() {
+        guard !paused else { return }
         let current = pasteboard.changeCount
-        guard !paused, current != changeCount else { return }
+        guard current != changeCount else { return }
         let clip = Clip(pasteboard: pasteboard)
         let image: Clip?
         do {
@@ -284,11 +301,11 @@ final class ClipboardMonitor {
         history.record(entry)
     }
 
-    func restore(_ clip: Clip) -> Bool {
+    func restore(_ clip: Clip, promoting originalIDs: [UUID] = []) -> Bool {
         captureIfChanged()
         let written = clip.write(to: pasteboard)
         changeCount = pasteboard.changeCount
-        if written && !paused { history.record(clip) }
+        if written && !paused { history.record(clip, promoting: originalIDs) }
         return written
     }
 }

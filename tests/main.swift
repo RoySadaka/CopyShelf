@@ -3,12 +3,15 @@ import AppKit
 let directory = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
 let file = directory.appendingPathComponent("history.plist")
 let board = NSPasteboard.withUniqueName()
+let suite = "CopyShelfTests." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
 defer {
+    defaults.removePersistentDomain(forName: suite)
     board.releaseGlobally()
     try? FileManager.default.removeItem(at: directory)
 }
 let history = History(file: file)
-let monitor = ClipboardMonitor(pasteboard: board, history: history)
+let monitor = ClipboardMonitor(pasteboard: board, history: history, defaults: defaults)
 for index in 1...101 {
     board.clearContents()
     precondition(board.setString("Copy \(index)", forType: .string))
@@ -26,6 +29,73 @@ precondition(history.clips.filter { $0.items == older.items }.count == 1)
 history.finishSaving()
 precondition(History(file: file).clips.first == older)
 print("Passed sliding window, paste promotion, deduplication, and persistence.")
+
+// Reopen the preferences and history as a new app instance would.
+let pauseFile = directory.appendingPathComponent("pause.plist")
+func restartMonitor() -> ClipboardMonitor {
+    ClipboardMonitor(pasteboard: board, history: History(file: pauseFile), defaults: UserDefaults(suiteName: suite)!)
+}
+let initial = restartMonitor()
+precondition(!initial.paused)
+initial.paused = true
+let restarted = restartMonitor()
+precondition(restarted.paused)
+board.clearContents()
+precondition(board.setString("Private after restart", forType: .string))
+restarted.captureIfChanged()
+precondition(restarted.history.clips.isEmpty)
+restarted.paused = false
+restarted.captureIfChanged()
+precondition(restarted.history.clips.isEmpty)
+board.clearContents()
+precondition(board.setString("First copy after resume", forType: .string))
+restarted.captureIfChanged()
+precondition(restarted.history.clips.first?.title == "First copy after resume")
+restarted.history.finishSaving()
+let resumed = restartMonitor()
+precondition(!resumed.paused && resumed.history.clips == restarted.history.clips)
+print("Passed pause and resume across restarts, including skipping the last private copy.")
+
+// Start with a full list. The oldest selection must survive the new combined clip.
+let joinFile = directory.appendingPathComponent("joined.plist")
+try PropertyListEncoder().encode(history.clips).write(to: joinFile)
+let joined = History(file: joinFile)
+let joinMonitor = ClipboardMonitor(pasteboard: board, history: joined, defaults: defaults)
+let selection = Shelf(history: joined)
+selection.commit = { clip, originalIDs, _ in
+    precondition(joinMonitor.restore(clip, promoting: originalIDs))
+}
+for index in [99, 7, 40, 7, 3] {
+    selection.index = index
+    selection.toggleJoin()
+}
+selection.pin()
+let beforeJoin = joined.clips
+let originals = [99, 40, 3].map { beforeJoin[$0] }
+let joinedText = originals.map(\.title).joined(separator: "\n")
+selection.submit()
+joinMonitor.captureIfChanged()
+precondition(board.string(forType: .string) == joinedText)
+precondition(joined.clips.count == 100)
+precondition(Array(joined.clips.prefix(3)) == originals)
+precondition(joined.clips[3].items.first?.plainText == joinedText)
+let untouched = beforeJoin.filter { !originals.contains($0) }
+precondition(Array(joined.clips.dropFirst(4)) == Array(untouched.dropLast()))
+selection.submit(copyOnly: true)
+precondition(joined.clips.filter { $0.items.first?.plainText == joinedText }.count == 1)
+joined.finishSaving()
+precondition(History(file: joinFile).clips == joined.clips)
+joinMonitor.paused = true
+let pausedOrder = joined.clips
+selection.edit()
+selection.draft = "Edited selection"
+selection.submit()
+precondition(board.string(forType: .string) == "Edited selection" && joined.clips == pausedOrder)
+joinMonitor.paused = false
+selection.submit()
+precondition(Array(joined.clips.prefix(3)) == originals && joined.clips[3].title == "Edited selection")
+joined.finishSaving()
+print("Passed joined paste order, deselection, pins, limits, repeat use, persistence, pause and editing.")
 
 // Exercise saved copies through the same restore path used by the menu.
 let styled = NSPasteboardItem()
@@ -94,7 +164,7 @@ func writeQuickLookFallback() {
 let png = bitmap.representation(using: .png, properties: [:])!
 let expectedImage = Clip(image: png, type: .png)
 var recoveries = 0
-let quickLook = ClipboardMonitor(pasteboard: board, history: history) {
+let quickLook = ClipboardMonitor(pasteboard: board, history: history, defaults: defaults) {
     recoveries += 1
     return expectedImage
 }
@@ -118,7 +188,7 @@ quickLook.captureIfChanged()
 precondition(board.changeCount == before && recoveries == 1)
 precondition(history.clips.first?.title == "Text selected in the preview")
 
-let racing = ClipboardMonitor(pasteboard: board, history: history) {
+let racing = ClipboardMonitor(pasteboard: board, history: history, defaults: defaults) {
     board.clearContents()
     precondition(board.setString("Newer copy", forType: .string))
     return expectedImage
@@ -147,7 +217,7 @@ for dir in [FileManager.SearchPathDirectory.desktopDirectory, .documentDirectory
                                                 error: error)?.folder == root.lastPathComponent)
 }
 
-let blockedMonitor = ClipboardMonitor(pasteboard: board, history: history) { throw accessError }
+let blockedMonitor = ClipboardMonitor(pasteboard: board, history: history, defaults: defaults) { throw accessError }
 var reported: [String] = []
 blockedMonitor.onFolderAccessDenied = { reported.append($0) }
 writeQuickLookFallback()
@@ -186,7 +256,7 @@ print("Passed Finder copy shortcut filtering and Quick Look thumbnail filename c
 let shelfFile = directory.appendingPathComponent("shelf.plist")
 try PropertyListEncoder().encode([older]).write(to: shelfFile)
 let storage = History(file: shelfFile)
-let capture = ClipboardMonitor(pasteboard: board, history: storage)
+let capture = ClipboardMonitor(pasteboard: board, history: storage, defaults: defaults)
 capture.source = { ("Notes", "com.apple.Notes") }
 func copySample(_ text: String) {
     board.clearContents()
@@ -206,8 +276,9 @@ precondition(shelf.results.count == 1 && shelf.selected?.clip.capturedAt != nil)
 shelf.pin()
 shelf.toggleJoin()
 var submitted: Clip?
-shelf.commit = { clip, copyOnly in
+shelf.commit = { clip, originalIDs, copyOnly in
     precondition(copyOnly)
+    precondition(originalIDs == shelf.queue.map(\.id))
     submitted = clip
 }
 shelf.submit(copyOnly: true)
@@ -241,7 +312,7 @@ edited.edit()
 precondition(edited.draft == original.items.first?.plainText)
 edited.draft = "Edited before pasting\nשלום"
 var delivered: Clip?
-edited.commit = { clip, _ in delivered = clip }
+edited.commit = { clip, _, _ in delivered = clip }
 edited.submit()
 precondition(delivered?.items.first?.plainText == edited.draft)
 precondition(delivered!.items[0].representations.keys.count == 1)

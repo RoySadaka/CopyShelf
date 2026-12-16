@@ -28,7 +28,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.register(defaults: ["showSources": true, "recoverFinderImages": true])
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let historyFile = folder.appendingPathComponent("CopyShelf/history.plist")
-        monitor = ClipboardMonitor(pasteboard: .general, history: History(file: historyFile),
+        monitor = ClipboardMonitor(pasteboard: .general, history: History(file: historyFile), defaults: .standard,
                                    recoverImage: {
             guard UserDefaults.standard.bool(forKey: "recoverFinderImages") else { return nil }
             return try QuickLookImage.capture()
@@ -46,10 +46,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         lastApp = NSWorkspace.shared.frontmostApplication
         statusItem.autosaveName = "CopyShelf"
-        let icon = NSImage(systemSymbolName: "square.stack.3d.up.fill", accessibilityDescription: "CopyShelf")
-        icon?.isTemplate = true
-        statusItem.button?.image = icon
-        statusItem.button?.toolTip = "CopyShelf"
+        updateStatusIcon()
         statusItem.button?.target = self
         statusItem.button?.action = #selector(statusClicked)
         statusItem.button?.sendAction(on: [.leftMouseUp, .rightMouseUp])
@@ -172,9 +169,16 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     @objc private func togglePause() {
         monitor.paused.toggle()
         refreshPermissions()
-        statusItem.button?.image = NSImage(systemSymbolName: monitor.paused ? "pause.circle" : "square.stack.3d.up.fill",
-                                           accessibilityDescription: "CopyShelf")
-        statusItem.button?.toolTip = monitor.paused ? "CopyShelf — History paused" : "CopyShelf"
+        updateStatusIcon()
+    }
+
+    private func updateStatusIcon() {
+        let label = paused ? "CopyShelf — History paused" : "CopyShelf"
+        let icon = NSImage(systemSymbolName: paused ? "pause.circle" : "square.stack.3d.up.fill",
+                           accessibilityDescription: label)
+        icon?.isTemplate = true
+        statusItem.button?.image = icon
+        statusItem.button?.toolTip = label
     }
 
     @objc private func openShelf() {
@@ -215,10 +219,10 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
             self.closeShelf()
             DispatchQueue.main.async { self.menu.popUp(positioning: nil, at: NSEvent.mouseLocation, in: nil) }
         }
-        shelf.commit = { [weak self] clip, copyOnly in
+        shelf.commit = { [weak self] clip, originalIDs, copyOnly in
             guard let self else { return }
             self.closeShelf()
-            self.restore(clip, copyOnly: copyOnly || !authorized || self.target == nil)
+            self.restore(clip, promoting: originalIDs, copyOnly: copyOnly || !authorized || self.target == nil)
         }
         let window = ShelfPanel(shelf: shelf, automatic: target != nil && authorized,
                                 paused: monitor.paused, anchor: anchor)
@@ -284,8 +288,8 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         restore(clip, copyOnly: false)
     }
 
-    private func restore(_ clip: Clip, copyOnly: Bool) {
-        guard monitor.restore(clip) else { NSSound.beep(); return }
+    private func restore(_ clip: Clip, promoting originalIDs: [UUID] = [], copyOnly: Bool) {
+        guard monitor.restore(clip, promoting: originalIDs) else { NSSound.beep(); return }
         guard !copyOnly else { return }
         let expectedChange = NSPasteboard.general.changeCount
         guard canPaste else {

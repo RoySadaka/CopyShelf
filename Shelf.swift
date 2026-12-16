@@ -201,7 +201,7 @@ final class Shelf: ObservableObject {
         }
     }
 
-    var commit: (Clip, Bool) -> Void = { _, _ in }
+    var commit: (Clip, [UUID], Bool) -> Void = { _, _, _ in }
     var dismiss: () -> Void = {}
     var options: () -> Void = {}
     var needsAccess = false
@@ -292,7 +292,7 @@ final class Shelf: ObservableObject {
         guard !searching else { return }
         if let reading, reading == selected?.id { return }
         if draft == nil && queue.isEmpty && imageText == nil {
-            if let entry = selected { commit(entry.clip, copyOnly) }
+            if let entry = selected { commit(entry.clip, [], copyOnly) }
             return
         }
         guard var clip = Clip(text: draft ?? displayText) else {
@@ -302,6 +302,6 @@ final class Shelf: ObservableObject {
         clip.source = "CopyShelf"
         clip.sourceBundleID = Bundle.main.bundleIdentifier
         clip.capturedAt = Date()
-        commit(clip, copyOnly)
+        commit(clip, queue.map(\.id), copyOnly)
     }
 }
