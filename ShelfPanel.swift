@@ -10,7 +10,8 @@ final class ShelfPanel: NSPanel {
         let screen = NSScreen.screens.first { $0.frame.contains(pointer) } ?? NSScreen.main!
         let bounds = screen.visibleFrame.insetBy(dx: 10, dy: 10)
         let width = min(bounds.width, 536)
-        let height = min(bounds.height, 428)
+        // Six complete rows, including the list insets and both dividers.
+        let height = min(bounds.height, 438)
         let x = anchor.map { $0.midX - width / 2 } ?? (pointer.x - 62)
         let top = anchor.map { $0.minY - 6 } ?? (pointer.y + 32)
         let rect = NSRect(x: min(max(x, bounds.minX), bounds.maxX - width),

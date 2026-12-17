@@ -112,6 +112,51 @@ private struct ClipDrag: ViewModifier {
     }
 }
 
+// Keep keyboard navigation independent of SwiftUI's pending scroll requests.
+private struct SelectionScroll: NSViewRepresentable, Equatable {
+    static let height: CGFloat = 50
+    static let spacing: CGFloat = 2
+    static let stride = height + spacing
+    static let inset: CGFloat = 8
+    let index: Int
+    let id: UUID?
+
+    final class Marker: NSView {
+        var selection: SelectionScroll?
+        var lastScroll: CFTimeInterval = 0
+    }
+
+    func makeNSView(context: Context) -> Marker { Marker() }
+
+    func updateNSView(_ marker: Marker, context: Context) {
+        guard marker.selection != self else { return }
+        marker.selection = self
+        DispatchQueue.main.async { [weak marker] in
+            guard let marker, marker.selection == self,
+                  let scroll = marker.enclosingScrollView else { return }
+            let clip = scroll.contentView
+            let visible = scroll.documentVisibleRect
+            let top = CGFloat(index) * Self.stride
+            let bottom = top + Self.height + 2 * Self.inset
+            let y = min(top, max(bottom - visible.height, visible.minY))
+            let distance = abs(y - visible.minY)
+            guard distance > 0 else { return }
+            let target = NSPoint(x: visible.minX, y: y)
+            let reduceMotion = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
+            // Retarget the current animation on key repeat instead of queuing steps.
+            let now = CACurrentMediaTime()
+            let repeating = now - marker.lastScroll < 0.15
+            marker.lastScroll = now
+            NSAnimationContext.runAnimationGroup { context in
+                context.duration = repeating ? 0.075 : 0.15
+                if reduceMotion || distance > 4 * Self.stride { context.duration = 0 }
+                context.timingFunction = CAMediaTimingFunction(name: repeating ? .easeOut : .easeInEaseOut)
+                clip.animator().setBoundsOrigin(target)
+            }
+        }
+    }
+}
+
 private struct ResultRow: View {
     let entry: ShelfEntry
     let selected: Bool
@@ -145,7 +190,7 @@ private struct ResultRow: View {
                     .foregroundColor(selected ? .white.opacity(0.86) : .primary.opacity(0.6))
             }
         }
-        .padding(.leading, 9).padding(.trailing, 14).frame(height: 50)
+        .padding(.leading, 9).padding(.trailing, 14).frame(height: SelectionScroll.height)
         .foregroundColor(selected ? .white : .primary)
         .background(selected ? Color(nsColor: .selectedContentBackgroundColor) :
                     (hovered ? Color.primary.opacity(0.075) : .clear),
@@ -304,28 +349,24 @@ struct ShelfView: View {
     }
 
     private var results: some View {
-        ScrollViewReader { reader in
-            ScrollView {
-                LazyVStack(spacing: 2) {
-                    ForEach(Array(shelf.results.enumerated()), id: \.element.id) { index, entry in
-                        ResultRow(entry: entry, selected: index == shelf.index, number: index + 1,
-                                  queuePosition: shelf.queue.firstIndex { $0.id == entry.id }.map { $0 + 1 },
-                                  showShortcut: shelf.showingShortcuts)
-                            .id(entry.id)
-                            .onTapGesture(count: 2) { shelf.index = index; shelf.submit() }
-                            .onTapGesture {
-                                shelf.index = index
-                                if NSEvent.modifierFlags.contains(.command) { shelf.toggleJoin() }
-                            }
-                            .contextMenu { clipActions(entry) }
-                            .modifier(ClipDrag(entry: entry))
-                            .accessibilityAction { shelf.index = index; shelf.submit() }
-                    }
-                }.padding(.horizontal, 9).padding(.vertical, 8)
+        ScrollView {
+            LazyVStack(spacing: SelectionScroll.spacing) {
+                ForEach(Array(shelf.results.enumerated()), id: \.element.id) { index, entry in
+                    ResultRow(entry: entry, selected: index == shelf.index, number: index + 1,
+                              queuePosition: shelf.queue.firstIndex { $0.id == entry.id }.map { $0 + 1 },
+                              showShortcut: shelf.showingShortcuts)
+                        .onTapGesture(count: 2) { shelf.index = index; shelf.submit() }
+                        .onTapGesture {
+                            shelf.index = index
+                            if NSEvent.modifierFlags.contains(.command) { shelf.toggleJoin() }
+                        }
+                        .contextMenu { clipActions(entry) }
+                        .modifier(ClipDrag(entry: entry))
+                        .accessibilityAction { shelf.index = index; shelf.submit() }
+                }
             }
-            .onChange(of: shelf.selected?.id) { id in
-                if let id { reader.scrollTo(id) }
-            }
+            .padding(.horizontal, 9).padding(.vertical, SelectionScroll.inset)
+            .background(SelectionScroll(index: shelf.index, id: shelf.selected?.id))
         }
     }
 
