@@ -3,7 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")"
 mkdir -p build
 # Interpret together so tests exercise the same implementation without a package dependency.
-cat History.swift QuickLookImage.swift FinderImageCopy.swift Shelf.swift tests/main.swift > build/history-tests.swift
+cat History.swift QuickLookImage.swift FinderImageCopy.swift HistoryShortcut.swift Shelf.swift tests/main.swift > build/history-tests.swift
 /usr/bin/swift build/history-tests.swift
 if [[ "${1:-}" == "--ui" ]]; then
     cat History.swift QuickLookImage.swift Shelf.swift ShelfView.swift ShelfPanel.swift tests/preview.swift > build/preview-tests.swift

@@ -17,7 +17,8 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var timer: Timer?
     private var permissionTimer: Timer?
     var canPaste: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
-    private var hotKeys: [EventHotKeyRef] = []
+    private let historyShortcut = HistoryShortcut()
+    private var groupsHotKey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private var target: NSRunningApplication?
     private var reportedFolders = Set<String>()
@@ -57,7 +58,8 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
         RunLoop.main.add(poll, forMode: .common)
         timer = poll
-        installHotKeys()
+        historyShortcut.onPress = { [weak self] in self?.openShelf() }
+        installGroupsHotKey()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(foregroundChanged(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -76,12 +78,13 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         finderCopy.stop()
         timer?.invalidate()
         permissionTimer?.invalidate()
-        for hotKey in hotKeys { UnregisterEventHotKey(hotKey) }
+        historyShortcut.stop()
+        if let groupsHotKey { UnregisterEventHotKey(groupsHotKey) }
         if let eventHandler = eventHandler { RemoveEventHandler(eventHandler) }
         monitor.history.finishSaving()
     }
 
-    private func installHotKeys() {
+    private func installGroupsHotKey() {
         var spec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -96,29 +99,19 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                     MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else {
                 return OSStatus(eventNotHandledErr)
             }
-            let grouped = id.id == 2
-            DispatchQueue.main.async {
-                if grouped { app.showHistoryAtPointer() } else { app.showShelf() }
-            }
+            guard id.signature == 0x43505348, id.id == 2 else { return OSStatus(eventNotHandledErr) }
+            app.openGroups()
             return noErr
         }, 1, &spec, context, &eventHandler)
         guard status == noErr else {
             os_log("Could not install CopyShelf shortcut handler: %d", status)
             return
         }
-        for (index, modifiers) in [cmdKey | shiftKey, cmdKey | controlKey].enumerated() {
-            var ref: EventHotKeyRef?
-            let id = EventHotKeyID(signature: 0x43505348, id: UInt32(index + 1))
-            let result = RegisterEventHotKey(
-                UInt32(kVK_ANSI_V), UInt32(modifiers), id, GetApplicationEventTarget(), 0, &ref
-            )
-            if result == noErr, let ref = ref {
-                hotKeys.append(ref)
-            } else {
-                os_log("Could not register CopyShelf shortcut %d: %d", index + 1, result)
-            }
-        }
-        os_log("CopyShelf registered %d clipboard shortcuts", hotKeys.count)
+        let result = RegisterEventHotKey(
+            UInt32(kVK_ANSI_V), UInt32(cmdKey | controlKey), EventHotKeyID(signature: 0x43505348, id: 2),
+            GetApplicationEventTarget(), 0, &groupsHotKey
+        )
+        if result != noErr { os_log("Could not register numbered history shortcut: %d", result) }
     }
 
     @objc private func statusClicked() {
@@ -134,9 +127,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === self.menu else { return }
         menu.removeAllItems()
-        let search = command("Clipboard History", #selector(openShelf))
-        search.keyEquivalent = "v"
-        search.keyEquivalentModifierMask = [.command, .shift]
+        command("Clipboard History", #selector(openShelf)).toolTip = "Left Shift + ⌘V"
         let groups = command("History by Number", #selector(openGroups))
         groups.keyEquivalent = "v"
         groups.keyEquivalentModifierMask = [.command, .control]
@@ -343,7 +334,9 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func refreshPermissions() {
-        if recoverImages && !monitor.paused && canPaste {
+        let authorized = canPaste
+        if authorized { historyShortcut.start() } else { historyShortcut.stop() }
+        if recoverImages && !monitor.paused && authorized {
             finderCopy.start()
             if finderCopy.isConnected {
                 permissionTimer?.invalidate()

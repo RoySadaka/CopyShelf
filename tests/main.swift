@@ -350,3 +350,33 @@ largeShelf.query = ""
 RunLoop.current.run(until: Date().addingTimeInterval(0.08))
 precondition(largeShelf.results.count == 2 && !largeShelf.searching)
 print("Passed large text search and cancellation of obsolete results.")
+
+// Exercise the actual shortcut filter without posting keystrokes to other apps.
+let shortcut = HistoryShortcut()
+var presses = 0
+shortcut.onPress = { presses += 1 }
+let leftShift = CGEventFlags(rawValue: UInt64(NX_DEVICELSHIFTKEYMASK))
+let rightShift = CGEventFlags(rawValue: UInt64(NX_DEVICERSHIFTKEYMASK))
+let chord: CGEventFlags = [.maskCommand, .maskShift]
+func shortcutEvent(_ flags: CGEventFlags, key: Int = kVK_ANSI_V, repeatKey: Bool = false) -> CGEvent {
+    let event = CGEvent(keyboardEventSource: nil, virtualKey: CGKeyCode(key), keyDown: true)!
+    event.flags = flags
+    event.setIntegerValueField(.keyboardEventAutorepeat, value: repeatKey ? 1 : 0)
+    return event
+}
+for side in [NX_DEVICELCMDKEYMASK, NX_DEVICERCMDKEYMASK] {
+    let command = CGEventFlags(rawValue: UInt64(side))
+    precondition(shortcut.consume(shortcutEvent([chord, command, leftShift])))
+    precondition(shortcut.consume(shortcutEvent([chord, command, leftShift], repeatKey: true)))
+    let right = shortcutEvent([chord, command, rightShift])
+    precondition(!shortcut.consume(right) && right.flags == [chord, command, rightShift])
+}
+let otherShortcuts: [CGEventFlags] = [
+    chord, [chord, leftShift, rightShift], [chord, leftShift, .maskAlternate],
+    [chord, leftShift, .maskControl], [chord, leftShift, .maskSecondaryFn],
+    [.maskCommand], [.maskCommand, .maskControl], [.maskShift, leftShift]
+]
+for flags in otherShortcuts { precondition(!shortcut.consume(shortcutEvent(flags))) }
+precondition(!shortcut.consume(shortcutEvent([chord, leftShift], key: kVK_ANSI_C)))
+precondition(presses == 2)
+print("Passed left Shift with either Command key, right Shift passthrough, repeats and unrelated shortcuts.")

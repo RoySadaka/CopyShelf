@@ -22,7 +22,7 @@ struct SettingsView: View {
             }
             Section("Access") {
                 HStack {
-                    Label("Automatic paste", systemImage: "doc.on.clipboard")
+                    Label("Automatic paste and shortcut", systemImage: "doc.on.clipboard")
                     Spacer()
                     if authorized {
                         Label("Ready", systemImage: "checkmark.circle.fill")
@@ -73,7 +73,7 @@ private struct ShortcutsView: View {
     var body: some View {
         Form {
             Section {
-                LabeledContent("Clipboard History", value: "⇧⌘V")
+                LabeledContent("Clipboard History", value: "Left Shift + ⌘V")
                 LabeledContent("History by Number", value: "⌃⌘V")
                 LabeledContent("Change Filter", value: "Tab")
                 LabeledContent("Preview", value: "Space or ⌘Y")
