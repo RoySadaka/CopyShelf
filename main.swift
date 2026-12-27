@@ -18,6 +18,9 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private var permissionTimer: Timer?
     var canPaste: Bool { AXIsProcessTrusted() && CGPreflightPostEventAccess() }
     private let historyShortcut = HistoryShortcut()
+    let actions: ActionStore
+    private var clipboardRestore: Timer?
+    private var pendingShortcut: Timer?
     private var groupsHotKey: EventHotKeyRef?
     private var eventHandler: EventHandlerRef?
     private var target: NSRunningApplication?
@@ -29,6 +32,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.register(defaults: ["showSources": true, "recoverFinderImages": true])
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let historyFile = folder.appendingPathComponent("CopyShelf/history.plist")
+        actions = ActionStore(file: folder.appendingPathComponent("CopyShelf/TextShortcuts.plist"))
         monitor = ClipboardMonitor(pasteboard: .general, history: History(file: historyFile), defaults: .standard,
                                    recoverImage: {
             guard UserDefaults.standard.bool(forKey: "recoverFinderImages") else { return nil }
@@ -59,7 +63,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         RunLoop.main.add(poll, forMode: .common)
         timer = poll
         historyShortcut.onPress = { [weak self] in self?.openShelf() }
-        installGroupsHotKey()
+        installHotKeys()
         NSWorkspace.shared.notificationCenter.addObserver(
             self, selector: #selector(foregroundChanged(_:)),
             name: NSWorkspace.didActivateApplicationNotification, object: nil)
@@ -79,12 +83,33 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         timer?.invalidate()
         permissionTimer?.invalidate()
         historyShortcut.stop()
+        actions.refresh(enabled: false)
+        clipboardRestore?.invalidate()
+        monitor.finishShortcutPaste()
         if let groupsHotKey { UnregisterEventHotKey(groupsHotKey) }
         if let eventHandler = eventHandler { RemoveEventHandler(eventHandler) }
         monitor.history.finishSaving()
     }
 
-    private func installGroupsHotKey() {
+    private var runningShortcuts = Set<UUID>()
+
+    private func runShortcut(_ id: UUID) {
+        guard runningShortcuts.insert(id).inserted else { return }
+        Task { @MainActor in
+            defer { runningShortcuts.remove(id) }
+            do {
+                try await AppleShortcut.run(id)
+            } catch {
+                let alert = NSAlert()
+                alert.messageText = "Couldn’t run the shortcut"
+                alert.informativeText = "Try it in Shortcuts. If you deleted it, choose another shortcut in CopyShelf Settings → Actions."
+                NSApp.activate(ignoringOtherApps: true)
+                alert.runModal()
+            }
+        }
+    }
+
+    private func installHotKeys() {
         var spec = EventTypeSpec(
             eventClass: OSType(kEventClassKeyboard),
             eventKind: UInt32(kEventHotKeyPressed)
@@ -99,8 +124,20 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
                                     MemoryLayout<EventHotKeyID>.size, nil, &id) == noErr else {
                 return OSStatus(eventNotHandledErr)
             }
-            guard id.signature == 0x43505348, id.id == 2 else { return OSStatus(eventNotHandledErr) }
-            app.openGroups()
+            guard id.signature == 0x43505348 else { return OSStatus(eventNotHandledErr) }
+            if id.id == 2 {
+                app.openGroups()
+            } else if let action = app.actions.action(for: id.id),
+                      let front = NSWorkspace.shared.frontmostApplication,
+                      front.processIdentifier != NSRunningApplication.current.processIdentifier {
+                if let windowAction = action.windowAction {
+                    windowAction.perform(in: front.processIdentifier)
+                } else if let shortcutID = action.shortcutID {
+                    app.runShortcut(shortcutID)
+                } else {
+                    app.sendPaste(to: front, shortcutText: action.text)
+                }
+            }
             return noErr
         }, 1, &spec, context, &eventHandler)
         guard status == noErr else {
@@ -146,11 +183,12 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     @objc private func showSettings() {
-        closeShelf()
+        closeShelf(returnFocus: false)
         NSApp.unhide(nil)
         NSApp.activate(ignoringOtherApps: true)
         if settingsWindow == nil { settingsWindow = makeSettingsWindow(for: self) }
         settingsWindow?.makeKeyAndOrderFront(nil)
+        settingsWindow?.attachedSheet?.makeKeyAndOrderFront(nil)
     }
 
     @objc private func openGroups() {
@@ -176,11 +214,17 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         DispatchQueue.main.async { self.showShelf() }
     }
 
-    private func closeShelf() {
-        let previous = panel
+    private func closeShelf(returnFocus: Bool = true) {
+        guard let previous = panel else { return }
         panel = nil
-        previous?.orderOut(nil)
-        if previous != nil, NSApp.isActive { NSApp.hide(nil) }
+        // A click in Settings transfers focus before the panel's deferred dismissal.
+        // Hiding the app here would also hide the shortcut editor.
+        let wasKey = previous.isKeyWindow
+        previous.orderOut(nil)
+        guard returnFocus, wasKey, NSApp.isActive else { return }
+        if settingsWindow?.isVisible != true {
+            NSApp.hide(nil)
+        }
     }
 
     private func pasteDestination() -> NSRunningApplication? {
@@ -190,6 +234,10 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     private func showShelf(anchor: NSRect? = nil) {
+        if anchor != nil, settingsWindow?.attachedSheet != nil {
+            showSettings()
+            return
+        }
         if panel != nil { closeShelf(); return }
         target = pasteDestination()
         monitor.captureIfChanged()
@@ -282,7 +330,6 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     private func restore(_ clip: Clip, promoting originalIDs: [UUID] = [], copyOnly: Bool) {
         guard monitor.restore(clip, promoting: originalIDs) else { NSSound.beep(); return }
         guard !copyOnly else { return }
-        let expectedChange = NSPasteboard.general.changeCount
         guard canPaste else {
             DispatchQueue.main.async {
                 let alert = NSAlert()
@@ -299,6 +346,12 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
               destination.processIdentifier != NSRunningApplication.current.processIdentifier else { return }
 
         if NSApp.isActive { destination.activate(options: .activateIgnoringOtherApps) }
+        sendPaste(to: destination)
+    }
+
+    private func sendPaste(to destination: NSRunningApplication, shortcutText: String? = nil) {
+        pendingShortcut?.invalidate()
+        let expectedChange = NSPasteboard.general.changeCount
         // Let the target regain focus and the shortcut modifiers come up. A newer
         // copy or a different frontmost app cancels this paste.
         let deadline = ProcessInfo.processInfo.systemUptime + 0.8
@@ -320,9 +373,19 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
             else { return }
             down.flags = .maskCommand
             up.flags = .maskCommand
+            if let shortcutText {
+                guard self.canPaste, self.monitor.putShortcutText(shortcutText) else { NSSound.beep(); return }
+                self.clipboardRestore?.invalidate()
+                self.clipboardRestore = Timer.scheduledTimer(withTimeInterval: 0.65, repeats: false) { [weak self] _ in
+                    self?.monitor.finishShortcutPaste()
+                }
+                guard NSWorkspace.shared.frontmostApplication?.processIdentifier == destination.processIdentifier
+                else { self.monitor.finishShortcutPaste(); return }
+            }
             down.post(tap: .cghidEventTap)
             up.post(tap: .cghidEventTap)
         }
+        if shortcutText != nil { pendingShortcut = check }
         RunLoop.main.add(check, forMode: .common)
     }
 
@@ -335,6 +398,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
 
     func refreshPermissions() {
         let authorized = canPaste
+        actions.refresh(enabled: eventHandler != nil, canPaste: authorized)
         if authorized { historyShortcut.start() } else { historyShortcut.stop() }
         if recoverImages && !monitor.paused && authorized {
             finderCopy.start()

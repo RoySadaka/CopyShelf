@@ -380,3 +380,123 @@ for flags in otherShortcuts { precondition(!shortcut.consume(shortcutEvent(flags
 precondition(!shortcut.consume(shortcutEvent([chord, leftShift], key: kVK_ANSI_C)))
 precondition(presses == 2)
 print("Passed left Shift with either Command key, right Shift passthrough, repeats and unrelated shortcuts.")
+
+let shortcutFile = directory.appendingPathComponent("TextShortcuts.plist")
+let snippets = ActionStore(file: shortcutFile)
+let combo: NSEvent.ModifierFlags = [.control, .option, .command]
+var phrase = ShelfAction(name: "Sample", text: "Hello 👋\nשלום", keyCode: 19, key: "2", modifiers: combo.rawValue)
+precondition(snippets.items.isEmpty && !snippets.loadFailed)
+precondition(phrase.label == "⌃⌥⌘2")
+precondition(phrase.carbonFlags == UInt32(controlKey | optionKey | cmdKey))
+// A pre-Actions file has no shortcutID. Reading it must leave the bytes untouched.
+let legacy = try PropertyListSerialization.data(fromPropertyList: [[
+    "id": phrase.id.uuidString, "name": phrase.name, "text": phrase.text,
+    "keyCode": Int(phrase.keyCode), "key": phrase.key, "modifiers": phrase.modifiers, "enabled": true
+] as [String: Any]], format: .binary, options: 0)
+try legacy.write(to: shortcutFile)
+precondition(ActionStore(file: shortcutFile).items == [phrase])
+let legacyBytes = try Data(contentsOf: shortcutFile)
+precondition(legacyBytes == legacy)
+let automationID = UUID()
+let automation = ShelfAction(name: "Sample action", keyCode: 40, key: "K",
+                             modifiers: combo.rawValue, shortcutID: automationID)
+let names = "Test (1) (\(automationID))\nBad (unknown)\n"
+precondition(AppleShortcut.parse(names) == [AppleShortcut(id: automationID, name: "Test (1)")])
+precondition(AppleShortcut.parse("").isEmpty)
+try snippets.save([phrase, automation])
+precondition(ActionStore(file: shortcutFile).items == [phrase, automation])
+var ambiguous = automation
+ambiguous.text = "Unused"
+do { try snippets.save([ambiguous]); preconditionFailure() } catch {}
+var empty = automation
+empty.shortcutID = nil
+do { try snippets.save([empty]); preconditionFailure() } catch {}
+precondition(ActionStore(file: shortcutFile).items == [phrase, automation])
+let moveAction = ShelfAction(name: "Move", keyCode: 20, key: "3", modifiers: combo.rawValue, windowAction: .move)
+let fillAction = ShelfAction(name: "Fill", keyCode: 21, key: "4", modifiers: combo.rawValue, windowAction: .maximize)
+let allKinds = [phrase, automation, moveAction, fillAction]
+try snippets.save(allKinds)
+let loadedActions = ActionStore(file: shortcutFile).items
+precondition(loadedActions == allKinds)
+precondition(loadedActions.map(\.kind) == [.paste, .shortcut, .window(.move), .window(.maximize)])
+var mixedAction = moveAction
+mixedAction.shortcutID = UUID()
+do { try snippets.save([mixedAction]); preconditionFailure() } catch {}
+mixedAction.shortcutID = nil
+mixedAction.text = "Unused"
+do { try snippets.save([mixedAction]); preconditionFailure() } catch {}
+
+let mainDisplay = WindowAction.Display(frame: CGRect(x: 0, y: 0, width: 1500, height: 1000),
+                                       visible: CGRect(x: 0, y: 30, width: 1500, height: 900))
+let above = WindowAction.accessibilityFrame(CGRect(x: -300, y: 1000, width: 2100, height: 1300), primaryHeight: 1000)
+precondition(above == CGRect(x: -300, y: -1300, width: 2100, height: 1300))
+let upperDisplay = WindowAction.Display(frame: above, visible: above.insetBy(dx: 0, dy: 30))
+let displays = [mainDisplay, upperDisplay]
+let centeredWindow = CGRect(x: 450, y: 280, width: 600, height: 400)
+let upperWindow = CGRect(x: 450, y: -850, width: 600, height: 400)
+precondition(WindowAction.move.destination(for: centeredWindow, on: displays) == upperWindow)
+precondition(WindowAction.move.destination(for: upperWindow, on: displays) == centeredWindow)
+precondition(WindowAction.move.destination(for: above, on: displays) == mainDisplay.visible)
+precondition(WindowAction.maximize.destination(for: centeredWindow, on: displays) == upperDisplay.visible)
+precondition(WindowAction.move.destination(for: centeredWindow, on: [mainDisplay]) == nil)
+let spanningWindow = CGRect(x: 200, y: -150, width: 600, height: 500)
+precondition(WindowAction.maximize.destination(for: spanningWindow, on: displays) == upperDisplay.visible)
+print("Passed both window actions, display geometry, wraparound and mixed action storage.")
+
+var duplicate = phrase
+duplicate.id = UUID()
+precondition(duplicate.problem(in: snippets.items) != nil)
+precondition(phrase.problem(in: snippets.items) == nil)
+for flags in [NSEvent.ModifierFlags.command, [.command, .shift], [.command, .control], [.shift], []] {
+    let conflict = ShelfAction(keyCode: UInt16(kVK_ANSI_V), key: "V", modifiers: flags.rawValue)
+    precondition(conflict.problem(in: []) != nil)
+}
+phrase.enabled = false
+try snippets.save([phrase])
+precondition(ActionStore(file: shortcutFile).items == [phrase])
+try snippets.save([])
+precondition(ActionStore(file: shortcutFile).items.isEmpty)
+try Data("Bad file".utf8).write(to: shortcutFile)
+let damaged = ActionStore(file: shortcutFile)
+precondition(damaged.loadFailed)
+do { try damaged.save([]); preconditionFailure() } catch {}
+print("Passed legacy actions, Apple shortcut IDs, mixed storage, editing, conflicts and unreadable data.")
+
+let temporaryBoard = NSPasteboard.withUniqueName()
+defer { temporaryBoard.releaseGlobally() }
+let tempMonitor = ClipboardMonitor(pasteboard: temporaryBoard, history: History(file: directory.appendingPathComponent("temporary.plist")), defaults: defaults)
+tempMonitor.paused = false
+let firstItem = NSPasteboardItem()
+firstItem.setString("Original", forType: .string)
+firstItem.setString("<b>Original</b>", forType: .html)
+let secondItem = NSPasteboardItem()
+secondItem.setString("Second", forType: .string)
+temporaryBoard.clearContents()
+precondition(temporaryBoard.writeObjects([firstItem, secondItem]))
+tempMonitor.captureIfChanged()
+let savedHistory = tempMonitor.history.clips
+precondition(tempMonitor.putShortcutText(phrase.text))
+precondition(temporaryBoard.string(forType: .string) == phrase.text && temporaryBoard.data(forType: .html) == nil)
+precondition(Clip(pasteboard: temporaryBoard) == nil)
+tempMonitor.captureIfChanged()
+precondition(tempMonitor.putShortcutText("Successive paste"))
+tempMonitor.finishShortcutPaste()
+precondition(temporaryBoard.pasteboardItems?.count == 2)
+precondition(temporaryBoard.string(forType: .html) == "<b>Original</b>")
+precondition(temporaryBoard.pasteboardItems?.last?.string(forType: .string) == "Second")
+tempMonitor.captureIfChanged()
+precondition(tempMonitor.history.clips == savedHistory)
+precondition(tempMonitor.putShortcutText(phrase.text))
+temporaryBoard.clearContents()
+temporaryBoard.setString("New copy", forType: .string)
+tempMonitor.finishShortcutPaste()
+tempMonitor.captureIfChanged()
+precondition(temporaryBoard.string(forType: .string) == "New copy")
+precondition(tempMonitor.history.clips.first?.title == "New copy")
+tempMonitor.paused = true
+temporaryBoard.clearContents()
+precondition(tempMonitor.putShortcutText(phrase.text))
+tempMonitor.finishShortcutPaste()
+precondition(temporaryBoard.pasteboardItems?.isEmpty != false)
+tempMonitor.history.finishSaving()
+print("Passed plain text shortcut paste, clipboard restoration, rapid reuse, privacy and newer copies.")

@@ -243,6 +243,7 @@ final class ClipboardMonitor {
     private let pasteboard: NSPasteboard
     private let defaults: UserDefaults
     private var changeCount: Int
+    private var temporaryPaste: (change: Int, original: [NSPasteboardItem])?
     let history: History
     var source: (() -> (name: String?, bundleID: String?))?
     var paused: Bool {
@@ -307,5 +308,42 @@ final class ClipboardMonitor {
         changeCount = pasteboard.changeCount
         if written && !paused { history.record(clip, promoting: originalIDs) }
         return written
+    }
+
+    // Keep all formats of the previous copy, including those history normally strips.
+    func putShortcutText(_ text: String) -> Bool {
+        captureIfChanged()
+        let before = pasteboard.changeCount
+        var original: [NSPasteboardItem] = []
+        if let pending = temporaryPaste, pending.change == before {
+            original = pending.original
+        } else {
+            for item in pasteboard.pasteboardItems ?? [] {
+                let copy = NSPasteboardItem()
+                for type in item.types {
+                    guard let data = item.data(forType: type), copy.setData(data, forType: type) else { return false }
+                }
+                original.append(copy)
+            }
+        }
+        let item = NSPasteboardItem()
+        guard item.setString(text, forType: .string),
+              item.setData(Data(), forType: .init("org.nspasteboard.TransientType")),
+              pasteboard.changeCount == before else { return false }
+        pasteboard.clearContents()
+        let written = pasteboard.writeObjects([item])
+        changeCount = pasteboard.changeCount
+        temporaryPaste = (changeCount, original)
+        if !written { finishShortcutPaste() }
+        return written
+    }
+
+    func finishShortcutPaste() {
+        guard let pending = temporaryPaste else { return }
+        temporaryPaste = nil
+        guard pasteboard.changeCount == pending.change else { return }
+        pasteboard.clearContents()
+        if !pending.original.isEmpty { pasteboard.writeObjects(pending.original) }
+        changeCount = pasteboard.changeCount
     }
 }
