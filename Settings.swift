@@ -28,7 +28,7 @@ struct SettingsView: View {
                         Label("Ready", systemImage: "checkmark.circle.fill")
                             .foregroundStyle(.secondary).symbolRenderingMode(.multicolor)
                     } else {
-                        Button("Open Accessibility…") { app.enableAutomaticPaste() }
+                        Button("Open Privacy & Security…") { app.openPasteAccessSettings() }
                     }
                 }
                 if recover {
@@ -41,7 +41,7 @@ struct SettingsView: View {
                     }
                 }
                 if !authorized {
-                    Text("Turn on CopyShelf in Accessibility. If it’s already on, remove the old entry with − and add CopyShelf from Applications with +.")
+                    Text(app.pasteAccessInstructions)
                         .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
                 }
             }

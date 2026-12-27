@@ -249,8 +249,9 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         shelf.destinationIcon = target?.icon
         shelf.settings = { [weak self] in self?.showSettings() }
         shelf.permissions = { [weak self] in
-            self?.closeShelf()
-            self?.enableAutomaticPaste()
+            guard let self else { return }
+            self.closeShelf(returnFocus: false)
+            self.showPasteAccessHelp()
         }
         shelf.dismiss = { [weak self] in self?.closeShelf() }
         shelf.options = { [weak self] in
@@ -331,15 +332,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         guard monitor.restore(clip, promoting: originalIDs) else { NSSound.beep(); return }
         guard !copyOnly else { return }
         guard canPaste else {
-            DispatchQueue.main.async {
-                let alert = NSAlert()
-                alert.messageText = "Allow CopyShelf to paste"
-                alert.informativeText = "The item is on your clipboard. Press ⌘V to paste it. macOS has not authorized this copy of the app. Remove CopyShelf from Accessibility, add it again from Applications, and enable it."
-                alert.addButton(withTitle: "Open Accessibility")
-                alert.addButton(withTitle: "Later")
-                NSApp.activate(ignoringOtherApps: true)
-                if alert.runModal() == .alertFirstButtonReturn { self.enableAutomaticPaste() }
-            }
+            DispatchQueue.main.async { self.showPasteAccessHelp(clipWasCopied: true) }
             return
         }
         guard let destination = target,
@@ -411,8 +404,42 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         }
     }
 
-    func enableAutomaticPaste() {
-        let settings = URL(string: "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility")!
+    var pasteAccessInstructions: String {
+        if #available(macOS 27.3, *) {
+            return "In Privacy & Security → System & App Protection Override, add CopyShelf and review the macOS prompts. Automatic paste and the global shortcut use system-wide access."
+        }
+        let pane: String
+        if #available(macOS 27, *) {
+            pane = "Device Control and Data Access"
+        } else {
+            pane = "Accessibility"
+        }
+        return "In Privacy & Security → \(pane), turn on CopyShelf. If it’s already on, remove it and add it again from Applications."
+    }
+
+    func showPasteAccessHelp(clipWasCopied: Bool = false) {
+        let alert = NSAlert()
+        alert.messageText = "Set up CopyShelf access"
+        let manualPaste = clipWasCopied
+            ? "The clip is on your clipboard. Press ⌘V in the destination app to paste it."
+            : "You can still copy clips from the shelf and paste them with ⌘V."
+        alert.informativeText = "\(pasteAccessInstructions)\n\n\(manualPaste)"
+        alert.addButton(withTitle: "Open Privacy & Security")
+        alert.addButton(withTitle: "Later")
+        NSApp.activate(ignoringOtherApps: true)
+        if alert.runModal() == .alertFirstButtonReturn { openPasteAccessSettings() }
+    }
+
+    func openPasteAccessSettings() {
+        let destination: String
+        if #available(macOS 27.3, *) {
+            // The old Accessibility link also serves assistive apps. Open the
+            // parent pane so users can choose System & App Protection Override.
+            destination = "com.apple.settings.PrivacySecurity.extension"
+        } else {
+            destination = "com.apple.preference.security?Privacy_Accessibility"
+        }
+        let settings = URL(string: "x-apple.systempreferences:\(destination)")!
         NSWorkspace.shared.open(settings)
         // Attach the Finder shortcut after approval without asking for another restart.
         permissionTimer?.invalidate()

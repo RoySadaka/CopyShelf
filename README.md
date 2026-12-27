@@ -43,6 +43,7 @@ The download is locally signed and lacks Apple notarization. If macOS blocks the
 Choose **Enable Paste** in the panel. The **Left Shift + ⌘V** shortcut uses the same access as automatic paste. Check access under **CopyShelf Settings → General → Access**.
 
 - **macOS 27.3 and later** uses **System Settings → Privacy & Security → System & App Protection Override**. CopyShelf checks for system-wide access. This permission gives the app broad control over your Mac, including access to sensitive data. Review the macOS warnings before you decide.
+- **macOS 27.0–27.2** uses **Privacy & Security → Device Control and Data Access**. Turn on CopyShelf there.
 - **Earlier macOS versions** use **Privacy & Security → Accessibility**. Turn on CopyShelf there.
 - **After an update**, macOS can keep the approval for an older build. If the switch is on but CopyShelf shows **Enable Paste**, remove the old entry with **−**. Use **+** to add CopyShelf from Applications again.
 
@@ -59,7 +60,7 @@ Right-click the menu bar icon and choose **Settings → Actions → Add Action**
 - **Move Window to Next Display** moves the focused window and keeps its size if it fits.
 - **Maximize Window on Next Display** fills the available space on the next display without entering full screen.
 
-Window actions need Accessibility access and at least two displays. They leave the clipboard alone. Full-screen windows and apps that block moving or resizing may not respond.
+Window actions need the same access as automatic paste and at least two displays. They leave the clipboard alone. Full-screen windows and apps that block moving or resizing may not respond.
 
 Click an action to edit or delete it. Use its switch to turn it on or off. Existing text shortcuts appear as **Paste Text** actions.
 
