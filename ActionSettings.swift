@@ -60,7 +60,7 @@ struct ActionSettings: View {
                     HStack {
                         Text("Paste Text and window actions need access.")
                         Spacer()
-                        Button("Enable Access…") { app.enableAutomaticPaste() }
+                        Button("Enable Access…") { app.showPasteAccessHelp() }
                     }
                 }
             }
