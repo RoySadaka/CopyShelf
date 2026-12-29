@@ -100,7 +100,7 @@ For a blocked file in Downloads, Desktop, or Documents, open **Settings → Gene
 
 Open **Settings → Key Guide**, click a shortcut, then press a key with **Control**, **Option**, or **Command**. You can include **Shift**. Changes take effect immediately and are saved on this Mac. Press **Esc** to cancel or click the reset arrow beside a changed shortcut to restore its default.
 
-The two history shortcuts work across apps. A custom **Clipboard History** shortcut can open the shelf without automatic paste access. The default shortcut distinguishes left and right Shift. Recorded alternatives accept either Shift key. The other shortcuts apply inside the shelf, including separate keys for editing a clip and submitting the edit.
+The two history shortcuts work across apps. To open **Clipboard History** with either Shift key and without automatic paste access, record **⇧⌘V**. The reset arrow restores the left-Shift-only default. The other shortcuts apply inside the shelf, including separate keys for editing a clip and submitting the edit.
 
 ### Default shortcuts
 

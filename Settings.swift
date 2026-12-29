@@ -170,7 +170,7 @@ private struct ShortcutsView: View {
                 Button {
                     recorder.stop()
                     app.setRecordingShortcut(true)
-                    warning = guide.assign(command.standard, to: command, actions: app.actions.items)
+                    warning = guide.assign(nil, to: command, actions: app.actions.items)
                     app.setRecordingShortcut(false)
                 } label: {
                     Image(systemName: "arrow.counterclockwise")

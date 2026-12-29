@@ -111,6 +111,13 @@ enum GuideCommand: String, CaseIterable {
         }
     }
 
+    func overrideForRecording(_ combo: KeyCombo) -> KeyCombo? {
+        // The default history tap requires left Shift. A recorded ⇧⌘V
+        // uses either Shift key and needs its own global registration.
+        if self != .history && standard.matches(combo.code, combo.flags) { return nil }
+        return combo
+    }
+
     var globalID: UInt32? {
         switch self {
         case .history: return 1
@@ -179,17 +186,18 @@ final class KeyGuide: ObservableObject {
 
     // Called while app hotkeys are suspended for recording. Try new global
     // registrations before saving, so a failed change keeps the old binding.
-    func assign(_ combo: KeyCombo, to command: GuideCommand, actions: [ShelfAction]) -> String? {
-        let isDefault = command.standard.matches(combo.code, combo.flags)
-        if !isDefault, let problem = combo.problem { return problem }
+    func assign(_ recording: KeyCombo?, to command: GuideCommand, actions: [ShelfAction]) -> String? {
+        let override = recording.flatMap(command.overrideForRecording)
+        let combo = override ?? command.standard
+        if let problem = override?.problem { return problem }
         if let problem = conflict(combo, except: command) { return problem }
         if actions.contains(where: { combo.matches($0.keyCode, $0.flags) }) {
             return "Already used by a shortcut in Actions."
         }
         var updated = overrides
-        updated[command.rawValue] = isDefault ? nil : combo
+        updated[command.rawValue] = override
         guard let data = try? PropertyListEncoder().encode(updated) else { return "Couldn’t save this shortcut." }
-        if command.globalID != nil && !(command == .history && isDefault) {
+        if command.globalID != nil && !(command == .history && override == nil) {
             guard register(combo, for: command) else { return "That global shortcut is unavailable. Try another." }
         }
         defaults.set(data, forKey: Self.storageKey)

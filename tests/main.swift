@@ -385,6 +385,10 @@ print("Passed left Shift with either Command key, right Shift passthrough, repea
 let guide = KeyGuide(defaults: defaults)
 precondition(guide.usesLeftShift && guide.label(.history) == "Left Shift + ⌘V")
 precondition(guide.label(.groups) == "⌃⌘V")
+let eitherShift = KeyCombo(kVK_ANSI_V, "V", [.command, .shift])
+precondition(GuideCommand.history.overrideForRecording(eitherShift) == eitherShift)
+precondition(GuideCommand.groups.overrideForRecording(guide[.groups]) == nil)
+precondition(guide.assign(nil, to: .history, actions: []) == nil && guide.usesLeftShift)
 for command in GuideCommand.allCases {
     precondition(guide[command] == command.standard)
     precondition(guide.conflict(command.standard, except: command) == nil)
