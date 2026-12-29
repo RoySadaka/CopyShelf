@@ -84,11 +84,28 @@ final class ShelfPanel: NSPanel {
             shelf.back()
             return
         }
-        if modifiers == .command {
-            if shelf.draft != nil && [36, 76].contains(event.keyCode) {
-                shelf.submit()
-                return
+        if let command = shelf.keyGuide.localCommand(for: event, editing: shelf.draft != nil) {
+            switch command {
+            case .filter, .previousFilter:
+                shelf.previewing = false
+                shelf.cycle(command == .filter ? 1 : -1)
+            case .preview, .alternatePreview:
+                if modifiers.isEmpty && !shelf.previewing && !shelf.query.isEmpty {
+                    super.sendEvent(event) // Space in a search query.
+                } else {
+                    shelf.togglePreview()
+                }
+            case .pin: shelf.pin()
+            case .join: shelf.toggleJoin()
+            case .readImage: shelf.readImage()
+            case .edit: shelf.edit()
+            case .submitEdit: shelf.submit()
+            case .delete: shelf.delete()
+            case .history, .groups: break // Handled globally.
             }
+            return
+        }
+        if modifiers == .command {
             let key = event.charactersIgnoringModifiers?.lowercased() ?? ""
             switch key {
             case "a": field?.selectAll(nil)
@@ -98,21 +115,15 @@ final class ShelfPanel: NSPanel {
             case "c" where shelf.draft != nil || (field?.selectedRange.length ?? 0) > 0: field?.copy(nil)
             case "w": shelf.dismiss()
             default:
-                if shelf.draft == nil && handleCommand(key, code: event.keyCode) { return }
+                if shelf.draft == nil && handleCommand(key) { return }
                 super.sendEvent(event)
             }
             return
         }
         if shelf.draft != nil { super.sendEvent(event); return }
-        if event.keyCode == 48 && (modifiers.isEmpty || modifiers == .shift) {
-            shelf.previewing = false
-            shelf.cycle(modifiers.isEmpty ? 1 : -1)
-            return
-        }
         guard modifiers.isEmpty else { super.sendEvent(event); return }
         switch event.keyCode {
         case 36, 76: shelf.submit()
-        case 49 where shelf.previewing || shelf.query.isEmpty: shelf.togglePreview()
         case 125: shelf.move(1)
         case 126: shelf.move(-1)
         case 121: shelf.move(10)
@@ -125,18 +136,12 @@ final class ShelfPanel: NSPanel {
         }
     }
 
-    private func handleCommand(_ key: String, code: UInt16) -> Bool {
+    private func handleCommand(_ key: String) -> Bool {
         switch key {
-        case "p": shelf.pin()
-        case "j": shelf.toggleJoin()
-        case "t": shelf.readImage()
-        case "e": shelf.edit()
-        case "y": shelf.togglePreview()
         case "c": shelf.submit(copyOnly: true)
         case ",": shelf.settings()
         default:
-            if code == 51 { shelf.delete() }
-            else if let number = Int(key), (1...9).contains(number), number <= shelf.results.count {
+            if let number = Int(key), (1...9).contains(number), number <= shelf.results.count {
                 shelf.index = number - 1
                 shelf.submit()
             } else { return false }

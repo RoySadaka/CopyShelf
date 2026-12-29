@@ -71,7 +71,7 @@ struct ActionSettings: View {
             if editing == nil { refresh() }
         }
         .sheet(item: $editing, onDismiss: refresh) { item in
-            ActionEditor(store: store, draft: item)
+            ActionEditor(app: app, store: store, draft: item)
         }
         .alert("Couldn’t save actions", isPresented: $saveFailed) { Button("OK") {} }
     }
@@ -90,14 +90,17 @@ private struct ActionEditor: View {
     @State private var listFailed = false
     @State private var reload = 0
 
-    init(store: ActionStore, draft: ShelfAction) {
+    let app: CopyShelf
+
+    init(app: CopyShelf, store: ActionStore, draft: ShelfAction) {
+        self.app = app
         self.store = store
         _draft = State(initialValue: draft)
         _kind = State(initialValue: draft.kind)
     }
 
     @Environment(\.dismiss) var dismiss
-    @State private var recorder: Any?
+    @StateObject private var recorder = ShortcutRecorder()
     @State private var warning: String?
     @State private var deleting = false
 
@@ -118,9 +121,9 @@ private struct ActionEditor: View {
             HStack {
                 Text("Keyboard shortcut")
                 Spacer()
-                Button(recorder != nil ? "Press keys…" : draft.key.isEmpty ? "Record Shortcut" : draft.label) {
-                    if recorder == nil { record() } else { stop() }
-                }.tint(recorder == nil ? nil : .accentColor)
+                Button(recorder.active ? "Press keys…" : draft.key.isEmpty ? "Record Shortcut" : draft.label) {
+                    if !recorder.active { record() } else { recorder.stop() }
+                }.tint(!recorder.active ? nil : .accentColor)
             }
             if let warning {
                 Text(warning).font(.callout).foregroundStyle(.orange)
@@ -157,12 +160,12 @@ private struct ActionEditor: View {
                 Spacer()
                 Button("Cancel") { dismiss() }.keyboardShortcut(.cancelAction)
                 Button("Save") { save() }.keyboardShortcut(.defaultAction)
-                    .disabled(recorder != nil || draft.key.isEmpty || !hasContent ||
+                    .disabled(recorder.active || draft.key.isEmpty || !hasContent ||
                               (!isWindow && draft.name.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty))
             }
         }.padding(20).frame(width: 426)
-        .onDisappear { stop() }
-        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in stop() }
+        .onDisappear { recorder.stop() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.willResignActiveNotification)) { _ in recorder.stop() }
         .onReceive(NotificationCenter.default.publisher(for: NSApplication.didBecomeActiveNotification)) { _ in
             if kind == .shortcut { reload += 1 }
         }
@@ -220,7 +223,7 @@ private struct ActionEditor: View {
         if remove {
             updated.removeAll { $0.id == draft.id }
         } else {
-            if let problem = draft.problem(in: updated) { warning = problem; return }
+            if let problem = draft.problem(in: updated, guide: app.keyGuide) { warning = problem; return }
             guard hasContent else { return }
             draft.name = draft.name.trimmingCharacters(in: .whitespacesAndNewlines)
             if draft.name.isEmpty || draft.name == draft.kind.title { draft.name = kind.title }
@@ -237,30 +240,13 @@ private struct ActionEditor: View {
 
     private func record() {
         warning = nil
-        store.refresh(enabled: false)
-        recorder = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
-            if event.keyCode == kVK_Escape { stop(); return nil }
-            if event.isARepeat { return nil }
-            let symbols = [kVK_Space: "Space", kVK_Return: "↩", kVK_Tab: "⇥", kVK_Delete: "⌫",
-                           kVK_LeftArrow: "←", kVK_RightArrow: "→", kVK_UpArrow: "↑", kVK_DownArrow: "↓"]
-            let key = symbols[Int(event.keyCode)] ?? event.characters(byApplyingModifiers: [])?.uppercased() ?? ""
-            guard symbols[Int(event.keyCode)] != nil ||
-                  (!key.isEmpty && key.unicodeScalars.allSatisfy({ $0.value >= 32 && $0.value < 0xF700 })) else {
-                warning = "Choose a letter, number, symbol, or arrow key."
-                return nil
-            }
+        recorder.start(app: app) { combo in
             var candidate = draft
-            candidate.keyCode = event.keyCode
-            candidate.key = key
-            candidate.modifiers = event.modifierFlags.intersection(ShelfAction.mask).rawValue
-            warning = candidate.problem(in: store.items)
-            if warning == nil { draft = candidate; stop() }
-            return nil
+            candidate.keyCode = combo.code
+            candidate.key = combo.key
+            candidate.modifiers = combo.flags.rawValue
+            warning = combo.problem ?? app.keyGuide.conflict(combo) ?? candidate.problem(in: store.items, guide: app.keyGuide)
+            if warning == nil { draft = candidate }
         }
-    }
-
-    private func stop() {
-        if let recorder { NSEvent.removeMonitor(recorder) }
-        recorder = nil
     }
 }

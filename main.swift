@@ -21,7 +21,8 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     let actions: ActionStore
     private var clipboardRestore: Timer?
     private var pendingShortcut: Timer?
-    private var groupsHotKey: EventHotKeyRef?
+    let keyGuide = KeyGuide()
+    private var recordingShortcut = false
     private var eventHandler: EventHandlerRef?
     private var target: NSRunningApplication?
     private var reportedFolders = Set<String>()
@@ -32,7 +33,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         UserDefaults.standard.register(defaults: ["showSources": true, "recoverFinderImages": true])
         let folder = FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
         let historyFile = folder.appendingPathComponent("CopyShelf/history.plist")
-        actions = ActionStore(file: folder.appendingPathComponent("CopyShelf/TextShortcuts.plist"))
+        actions = ActionStore(file: folder.appendingPathComponent("CopyShelf/TextShortcuts.plist"), guide: keyGuide)
         monitor = ClipboardMonitor(pasteboard: .general, history: History(file: historyFile), defaults: .standard,
                                    recoverImage: {
             guard UserDefaults.standard.bool(forKey: "recoverFinderImages") else { return nil }
@@ -86,7 +87,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         actions.refresh(enabled: false)
         clipboardRestore?.invalidate()
         monitor.finishShortcutPaste()
-        if let groupsHotKey { UnregisterEventHotKey(groupsHotKey) }
+        keyGuide.stop()
         if let eventHandler = eventHandler { RemoveEventHandler(eventHandler) }
         monitor.history.finishSaving()
     }
@@ -125,7 +126,10 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
                 return OSStatus(eventNotHandledErr)
             }
             guard id.signature == 0x43505348 else { return OSStatus(eventNotHandledErr) }
-            if id.id == 2 {
+            if app.recordingShortcut { return noErr }
+            if id.id == 1 {
+                app.openShelf()
+            } else if id.id == 2 {
                 app.openGroups()
             } else if let action = app.actions.action(for: id.id),
                       let front = NSWorkspace.shared.frontmostApplication,
@@ -144,11 +148,17 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
             os_log("Could not install CopyShelf shortcut handler: %d", status)
             return
         }
-        let result = RegisterEventHotKey(
-            UInt32(kVK_ANSI_V), UInt32(cmdKey | controlKey), EventHotKeyID(signature: 0x43505348, id: 2),
-            GetApplicationEventTarget(), 0, &groupsHotKey
-        )
-        if result != noErr { os_log("Could not register numbered history shortcut: %d", result) }
+    }
+
+    func setRecordingShortcut(_ recording: Bool) {
+        recordingShortcut = recording
+        if recording {
+            historyShortcut.stop()
+            keyGuide.stop()
+            actions.refresh(enabled: false)
+        } else {
+            refreshPermissions()
+        }
     }
 
     @objc private func statusClicked() {
@@ -164,10 +174,14 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     func menuNeedsUpdate(_ menu: NSMenu) {
         guard menu === self.menu else { return }
         menu.removeAllItems()
-        command("Clipboard History", #selector(openShelf)).toolTip = "Left Shift + ⌘V"
+        command("Clipboard History", #selector(openShelf)).toolTip = keyGuide.label(.history)
         let groups = command("History by Number", #selector(openGroups))
-        groups.keyEquivalent = "v"
-        groups.keyEquivalentModifierMask = [.command, .control]
+        let combo = keyGuide[.groups]
+        groups.toolTip = combo.label
+        if combo.key.count == 1 {
+            groups.keyEquivalent = combo.key.lowercased()
+            groups.keyEquivalentModifierMask = combo.flags
+        }
         menu.addItem(.separator())
         command(monitor.paused ? "Resume History" : "Pause History", #selector(togglePause))
         command("Settings…", #selector(showSettings)).keyEquivalent = ","
@@ -241,7 +255,7 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
         if panel != nil { closeShelf(); return }
         target = pasteDestination()
         monitor.captureIfChanged()
-        let shelf = Shelf(history: monitor.history)
+        let shelf = Shelf(history: monitor.history, keyGuide: keyGuide)
         refreshPermissions()
         let authorized = canPaste
         shelf.needsAccess = !authorized
@@ -397,9 +411,11 @@ final class CopyShelf: NSObject, NSApplicationDelegate, NSMenuDelegate {
     }
 
     func refreshPermissions() {
+        guard !recordingShortcut else { return }
+        if eventHandler != nil { keyGuide.start() }
         let authorized = canPaste
         actions.refresh(enabled: eventHandler != nil, canPaste: authorized)
-        if authorized { historyShortcut.start() } else { historyShortcut.stop() }
+        if authorized && keyGuide.usesLeftShift { historyShortcut.start() } else { historyShortcut.stop() }
         if recoverImages && !monitor.paused && authorized {
             finderCopy.start()
             if finderCopy.isConnected {

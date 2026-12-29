@@ -381,6 +381,37 @@ precondition(!shortcut.consume(shortcutEvent([chord, leftShift], key: kVK_ANSI_C
 precondition(presses == 2)
 print("Passed left Shift with either Command key, right Shift passthrough, repeats and unrelated shortcuts.")
 
+// The guide and the two editors share the same conflict rules.
+let guide = KeyGuide(defaults: defaults)
+precondition(guide.usesLeftShift && guide.label(.history) == "Left Shift + ⌘V")
+precondition(guide.label(.groups) == "⌃⌘V")
+for command in GuideCommand.allCases {
+    precondition(guide[command] == command.standard)
+    precondition(guide.conflict(command.standard, except: command) == nil)
+}
+let pinEvent = NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [.control, .option],
+    timestamp: 0, windowNumber: 0, context: nil, characters: "k", charactersIgnoringModifiers: "k",
+    isARepeat: false, keyCode: UInt16(kVK_ANSI_K))!
+let customPin = KeyCombo(event: pinEvent)!
+precondition(customPin.code == kVK_ANSI_K && customPin.flags == [.control, .option])
+precondition(guide.assign(customPin, to: .pin, actions: []) == nil)
+precondition(guide.localCommand(for: pinEvent, editing: false) == .pin)
+precondition(guide.localCommand(for: pinEvent, editing: true) == nil)
+precondition(guide.conflict(KeyCombo(kVK_ANSI_KeypadEnter, "⌤")) != nil)
+precondition(guide.assign(customPin, to: .join, actions: []) != nil)
+precondition(guide.assign(customPin, to: .history, actions: []) != nil)
+let reserved = [KeyCombo(kVK_ANSI_V, "V"), KeyCombo(kVK_ANSI_1, "1"),
+                KeyCombo(kVK_ANSI_C, "C"), KeyCombo(kVK_ANSI_A, "A", []),
+                KeyCombo(kVK_ANSI_Z, "Z", [.shift, .command])]
+for combo in reserved { precondition(guide.assign(combo, to: .pin, actions: []) != nil) }
+let taken = ShelfAction(keyCode: UInt16(kVK_ANSI_K), key: "K", modifiers: NSEvent.ModifierFlags.command.rawValue)
+precondition(guide.assign(taken.combo, to: .pin, actions: [taken]) != nil)
+let reloadedGuide = KeyGuide(defaults: defaults)
+precondition(reloadedGuide[.pin] == customPin && reloadedGuide[.join] == GuideCommand.join.standard)
+precondition(reloadedGuide.assign(GuideCommand.pin.standard, to: .pin, actions: []) == nil)
+precondition(KeyGuide(defaults: defaults).overrides.isEmpty)
+print("Passed Key Guide defaults, persistence, reserved keys, conflicts and reset.")
+
 let shortcutFile = directory.appendingPathComponent("TextShortcuts.plist")
 let snippets = ActionStore(file: shortcutFile)
 let combo: NSEvent.ModifierFlags = [.control, .option, .command]

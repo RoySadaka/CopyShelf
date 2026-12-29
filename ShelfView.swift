@@ -331,7 +331,7 @@ struct ShelfView: View {
                                 "line.3.horizontal.decrease.circle.fill").font(.system(size: 19))
                     }.foregroundColor(shelf.filter == .all ? .secondary : .accentColor)
                 }.menuStyle(.borderlessButton).menuIndicator(.hidden).imageScale(.large).fixedSize()
-                    .help("Filter Clips (Tab)").accessibilityLabel("Filter Clips")
+                    .help("Filter Clips (\(shelf.keyGuide.label(.filter)))").accessibilityLabel("Filter Clips")
             }
             if shelf.draft == nil {
                 Menu {
@@ -446,19 +446,19 @@ struct ShelfView: View {
             } else if let entry = shelf.selected {
                 Button { shelf.togglePreview() } label: {
                     Image(systemName: shelf.previewing ? "eye.slash" : "eye").frame(width: 22, height: 24)
-                }.help("Preview (Space)").accessibilityLabel("Preview")
+                }.help("Preview (\(shelf.keyGuide.label(.preview)) or \(shelf.keyGuide.label(.alternatePreview)))").accessibilityLabel("Preview")
                 Button { shelf.pin() } label: {
                     Image(systemName: entry.clip.pinned == true ? "pin.fill" : "pin").frame(width: 22, height: 24)
                         .foregroundColor(entry.clip.pinned == true ? .accentColor : .secondary)
-                }.help("Pin or Unpin (⌘P)").accessibilityLabel(entry.clip.pinned == true ? "Unpin" : "Pin")
+                }.help("Pin or Unpin (\(shelf.keyGuide.label(.pin)))").accessibilityLabel(entry.clip.pinned == true ? "Unpin" : "Pin")
                 if entry.kind == .image {
                     Button { shelf.readImage() } label: {
                         Image(systemName: shelf.imageText == nil ? "text.viewfinder" : "photo")
-                    }.disabled(shelf.reading != nil).help("Read Text in Image (⌘T)").accessibilityLabel("Read Text")
+                    }.disabled(shelf.reading != nil).help("Read Text in Image (\(shelf.keyGuide.label(.readImage)))").accessibilityLabel("Read Text")
                 }
                 if shelf.canEdit {
                     Button { shelf.edit() } label: { Image(systemName: "square.and.pencil").frame(width: 22, height: 24) }
-                        .help("Edit Before Pasting (⌘E)").accessibilityLabel("Edit Before Pasting")
+                        .help("Edit Before Pasting (\(shelf.keyGuide.label(.edit)))").accessibilityLabel("Edit Before Pasting")
                 }
             }
             Spacer(minLength: 2)
@@ -475,9 +475,11 @@ struct ShelfView: View {
                             Image(nsImage: icon).resizable().frame(width: 18, height: 18)
                         }
                         Text(primary).lineLimit(1).font(.system(size: 13, weight: .semibold))
-                        Image(systemName: shelf.draft == nil ? "return" : "command")
-                            .font(.system(size: 11, weight: .medium))
-                        if shelf.draft != nil { Image(systemName: "return").font(.system(size: 11)) }
+                        if shelf.draft != nil {
+                            Text(shelf.keyGuide.label(.submitEdit)).font(.system(size: 11, weight: .medium))
+                        } else {
+                            Image(systemName: "return").font(.system(size: 11, weight: .medium))
+                        }
                     }.padding(.horizontal, 13).frame(height: 30)
                         .foregroundColor(.white).background(Color.accentColor, in: Capsule())
                 }.buttonStyle(.plain)
