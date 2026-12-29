@@ -8,15 +8,19 @@ for i in 1...100 { history.record(Clip(text: "Sample \(i)")!) }
 history.finishSaving()
 try FileManager.default.removeItem(at: folder)
 
-let shelf = Shelf(history: history)
+let suite = "CopyShelfPreview." + UUID().uuidString
+let defaults = UserDefaults(suiteName: suite)!
+defer { defaults.removePersistentDomain(forName: suite) }
+let guide = KeyGuide(defaults: defaults)
+let shelf = Shelf(history: history, keyGuide: guide)
 let panel = ShelfPanel(shelf: shelf, automatic: true, paused: false)
 func list(in view: NSView) -> NSScrollView? {
     if let scroll = view as? NSScrollView { return scroll }
     return view.subviews.lazy.compactMap { list(in: $0) }.first
 }
 func settle() { RunLoop.current.run(until: Date(timeIntervalSinceNow: 0.35)) }
-func key(_ code: UInt16, _ characters: String) {
-    panel.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: [],
+func key(_ code: UInt16, _ characters: String, flags: NSEvent.ModifierFlags = []) {
+    panel.sendEvent(NSEvent.keyEvent(with: .keyDown, location: .zero, modifierFlags: flags,
         timestamp: ProcessInfo.processInfo.systemUptime, windowNumber: panel.windowNumber,
         context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: code)!)
 }
@@ -91,3 +95,32 @@ for index in [46, 99] {
     precondition(list(in: panel.contentView!)!.documentVisibleRect == before)
 }
 print("Passed Space preview and exact scroll position in the middle and at the end of history.")
+
+// Drive the panel's key routing directly, without posting any system events.
+let flags: NSEvent.ModifierFlags = [.control, .option]
+let previewKeys = KeyCombo(kVK_ANSI_K, "K", flags)
+let restored = GuideCommand.preview.standard
+precondition(guide.assign(previewKeys, to: .preview, actions: []) == nil)
+precondition(guide.assign(restored, to: .preview, actions: []) == nil)
+precondition(guide[.preview] == restored)
+precondition(guide.assign(previewKeys, to: .preview, actions: []) == nil)
+key(40, "k", flags: flags)
+precondition(shelf.previewing)
+key(49, " ")
+precondition(shelf.previewing)
+key(16, "y", flags: .command)
+precondition(!shelf.previewing)
+precondition(guide.assign(KeyCombo(kVK_ANSI_L, "L", flags), to: .edit, actions: []) == nil)
+precondition(guide.assign(KeyCombo(kVK_ANSI_B, "B", flags), to: .submitEdit, actions: []) == nil)
+key(14, "e", flags: .command)
+precondition(shelf.draft == nil)
+key(37, "l", flags: flags)
+precondition(shelf.draft != nil)
+var submitted = false
+shelf.commit = { _, _, _ in submitted = true }
+key(40, "k", flags: flags)
+key(36, "\r", flags: .command)
+precondition(!shelf.previewing && !submitted)
+key(11, "b", flags: flags)
+precondition(submitted)
+print("Passed remapped preview, alternate preview, edit and submit in the shelf.")

@@ -44,31 +44,24 @@ struct ShelfAction: Codable, Equatable, Identifiable {
         return shortcutID == nil ? !text.isEmpty : text.isEmpty
     }
 
-    static let mask: NSEvent.ModifierFlags = [.control, .option, .shift, .command]
     var flags: NSEvent.ModifierFlags { NSEvent.ModifierFlags(rawValue: modifiers) }
-    var label: String {
-        (flags.contains(.control) ? "⌃" : "") + (flags.contains(.option) ? "⌥" : "")
-        + (flags.contains(.shift) ? "⇧" : "") + (flags.contains(.command) ? "⌘" : "") + key
-    }
+    var combo: KeyCombo { KeyCombo(Int(keyCode), key, flags) }
+    var label: String { combo.label }
+    var carbonFlags: UInt32 { combo.carbonFlags }
 
-    var carbonFlags: UInt32 {
-        var value = 0
-        if flags.contains(.control) { value |= controlKey }
-        if flags.contains(.option) { value |= optionKey }
-        if flags.contains(.shift) { value |= shiftKey }
-        if flags.contains(.command) { value |= cmdKey }
-        return UInt32(value)
-    }
-
-    func problem(in others: [Self]) -> String? {
-        guard !key.isEmpty, flags.isSubset(of: Self.mask),
+    func problem(in others: [Self], guide: KeyGuide? = nil) -> String? {
+        guard !key.isEmpty, flags.isSubset(of: KeyCombo.mask),
               !flags.intersection([.command, .control, .option]).isEmpty else {
             return "Include Control, Option, or Command with a key."
         }
-        if keyCode == kVK_ANSI_V && [NSEvent.ModifierFlags.command, [.command, .shift], [.command, .control]].contains(flags) {
-            return "This shortcut is reserved for paste or clipboard history."
+        // Existing actions may predate the editable shelf shortcuts.
+        for command in [GuideCommand.history, .groups] {
+            if (guide?[command] ?? command.standard).matches(keyCode, flags) {
+                return "Already used by \(command.title)."
+            }
         }
-        if flags == .command && [kVK_ANSI_C, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_Q, kVK_ANSI_W].contains(Int(keyCode)) {
+        if flags == .command && [kVK_ANSI_C, kVK_ANSI_X, kVK_ANSI_Z, kVK_ANSI_A, kVK_ANSI_Q,
+                                 kVK_ANSI_W, kVK_ANSI_V].contains(Int(keyCode)) {
             return "Choose a shortcut that keeps standard editing and window commands available."
         }
         if others.contains(where: { $0.id != id && $0.keyCode == keyCode && $0.modifiers == modifiers }) {
@@ -83,11 +76,13 @@ final class ActionStore: ObservableObject {
     @Published private(set) var unavailable = Set<UUID>()
     @Published private(set) var loadFailed = false
     private let file: URL
+    private let guide: KeyGuide?
     private var registered: [UInt32: EventHotKeyRef] = [:]
     private var active = false
     private var pasteAllowed = false
 
-    init(file: URL) {
+    init(file: URL, guide: KeyGuide? = nil) {
+        self.guide = guide
         self.file = file
         do {
             items = try PropertyListDecoder().decode([ShelfAction].self, from: Data(contentsOf: file))
@@ -99,7 +94,7 @@ final class ActionStore: ObservableObject {
     }
 
     func save(_ updated: [ShelfAction]) throws {
-        guard !loadFailed, updated.allSatisfy({ $0.hasContent && $0.problem(in: updated) == nil }),
+        guard !loadFailed, updated.allSatisfy({ $0.hasContent && $0.problem(in: updated, guide: guide) == nil }),
               Set(updated.map(\.id)).count == updated.count else { throw CocoaError(.fileWriteUnknown) }
         try FileManager.default.createDirectory(at: file.deletingLastPathComponent(),
             withIntermediateDirectories: true, attributes: [.posixPermissions: 0o700])
@@ -119,7 +114,7 @@ final class ActionStore: ObservableObject {
             for (index, item) in items.enumerated() where item.enabled && (item.shortcutID != nil || canPaste) {
                 let id = UInt32(index + 3)
                 var ref: EventHotKeyRef?
-                guard item.hasContent, item.problem(in: items) == nil,
+                guard item.hasContent, item.problem(in: items, guide: guide) == nil,
                       RegisterEventHotKey(UInt32(item.keyCode), item.carbonFlags,
                         EventHotKeyID(signature: 0x43505348, id: id), GetApplicationEventTarget(), 0, &ref) == noErr,
                       let ref else {

@@ -207,7 +207,10 @@ final class Shelf: ObservableObject {
     var needsAccess = false
     var permissions: () -> Void = {}
 
-    init(history: History) {
+    let keyGuide: KeyGuide
+
+    init(history: History, keyGuide: KeyGuide = KeyGuide()) {
+        self.keyGuide = keyGuide
         self.history = history
         entries = history.entries
         largeHistory = history.entries.reduce(0) { $0 + $1.text.utf8.count } > 2 * 1024 * 1024
